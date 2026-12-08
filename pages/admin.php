@@ -893,6 +893,8 @@ if (method_is_post()) {
         $showExtendedList = isset($_POST['show_extended_list']);
         $showLegacyList = isset($_POST['show_legacy_list']);
         $ratedPlusEnabled = isset($_POST['ratedplus_enabled']);
+        $detailStyleInput = (string) ($_POST['demon_detail_style'] ?? 'classic');
+        $detailStyle = in_array($detailStyleInput, ['classic', 'pointercrate'], true) ? $detailStyleInput : 'classic';
         $mainListLimitInput = trim((string) ($_POST['main_list_limit'] ?? ''));
         $extendedListLimitInput = trim((string) ($_POST['extended_list_limit'] ?? ''));
 
@@ -932,7 +934,8 @@ if (method_is_post()) {
         $tabNameMain = trim((string) ($_POST['tab_name_main'] ?? ''));
         $tabNameRatedPlus = trim((string) ($_POST['tab_name_ratedplus'] ?? ''));
         if (!demonlist_set_tab_name_main($tabNameMain)
-            || !demonlist_set_tab_name_ratedplus($tabNameRatedPlus)) {
+            || !demonlist_set_tab_name_ratedplus($tabNameRatedPlus)
+            || !app_setting_set('demon.detail_style', $detailStyle)) {
             flash('error', t('admin.list_settings_failed'));
             redirect(admin_section_url('admin-list-visibility'));
         }
@@ -3226,6 +3229,7 @@ $mainListLimit = 0;
 $extendedListLimit = 0;
 $listLimitMinInput = '';
 $listLimitMaxInput = '';
+$demonDetailStyle = app_setting_get('demon.detail_style', 'pointercrate') === 'classic' ? 'classic' : 'pointercrate';
 if ($activeSection === 'admin-list-visibility') {
     $showExtendedList = demonlist_show_extended_list();
     $showLegacyList = demonlist_show_legacy_list();
@@ -4030,6 +4034,15 @@ render_header(t('admin.title'), 'admin');
     <form class="stack-form panel-narrow" method="post" action="<?= e(admin_section_url('admin-list-visibility')) ?>">
         <input type="hidden" name="_token" value="<?= e(csrf_token()) ?>">
         <input type="hidden" name="action" value="update_list_visibility">
+
+        <label class="field">
+            <span><?= e(t('admin.demon_detail_style')) ?></span>
+            <select name="demon_detail_style">
+                <option value="classic" <?= $demonDetailStyle === 'classic' ? 'selected' : '' ?>><?= e(t('admin.demon_detail_style_classic')) ?></option>
+                <option value="pointercrate" <?= $demonDetailStyle === 'pointercrate' ? 'selected' : '' ?>><?= e(t('admin.demon_detail_style_pointercrate')) ?></option>
+            </select>
+        </label>
+        <small class="muted" style="text-align: left;"><?= e(t('admin.demon_detail_style_help')) ?></small>
 
         <label class="cb-container" style="text-align: left;">
             <input type="checkbox" name="ratedplus_enabled" value="1" <?= $ratedPlusEnabled ? 'checked' : '' ?> >

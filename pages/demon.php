@@ -935,7 +935,51 @@ $verifierUserId = isset($demon['verifier_user_id']) ? (int) $demon['verifier_use
 $verifiedMetaSuffix = $verifier !== '' ? t('demon.meta_verified_by', ['verifier' => $verifier]) : '';
 $levelInfoRows = demon_level_info_rows();
 $levelInfoCustomValues = demon_level_info_custom_values(db(), $id);
+$demonDetailStyle = app_setting_get('demon.detail_style', 'pointercrate') === 'classic' ? 'classic' : 'pointercrate';
 $demonTags = demon_tag_fetch_for_demon(db(), $id);
+$pointercrateInfoRows = [];
+$pointercrateCustomRows = [];
+$pointercrateBuiltInRows = [];
+$pointercrateHasCustomSong = false;
+foreach ($levelInfoRows as $infoRow) {
+    if ((string) ($infoRow['type'] ?? 'field') === 'custom') {
+        $pointercrateCustomRows[] = $infoRow;
+        $customInfoLabel = strtolower((string) ($infoRow['label'] ?? '') . ' ' . (string) ($infoRow['key'] ?? ''));
+        if (str_contains($customInfoLabel, 'song') || str_contains($customInfoLabel, 'music')) {
+            $pointercrateHasCustomSong = true;
+        }
+        continue;
+    }
+    $infoField = (string) ($infoRow['field'] ?? '');
+    if (in_array($infoField, ['level_id', 'level_length', 'object_count', 'difficulty', 'song'], true)) {
+        $pointercrateBuiltInRows[$infoField] = $infoRow;
+    }
+}
+foreach ($pointercrateCustomRows as $customRow) {
+    $customLabel = strtolower((string) ($customRow['label'] ?? '') . ' ' . (string) ($customRow['key'] ?? ''));
+    if (str_contains($customLabel, 'password') || str_contains($customLabel, 'mat khau')) {
+        $pointercrateInfoRows[] = $customRow;
+    }
+}
+foreach (['level_id', 'level_length', 'object_count', 'difficulty'] as $infoField) {
+    if (isset($pointercrateBuiltInRows[$infoField])) {
+        $pointercrateInfoRows[] = $pointercrateBuiltInRows[$infoField];
+    }
+}
+foreach ($pointercrateCustomRows as $customRow) {
+    $customLabel = strtolower((string) ($customRow['label'] ?? '') . ' ' . (string) ($customRow['key'] ?? ''));
+    if (!str_contains($customLabel, 'password') && !str_contains($customLabel, 'mat khau')) {
+        $pointercrateInfoRows[] = $customRow;
+    }
+}
+if (isset($pointercrateBuiltInRows['song']) && !$pointercrateHasCustomSong) {
+    $pointercrateInfoRows[] = $pointercrateBuiltInRows['song'];
+}
+array_unshift($pointercrateInfoRows, [
+    'type' => 'field',
+    'field' => 'position',
+    'label' => t('level_info.position'),
+]);
 
 $renderLevelInfoValue = static function (array $row) use (
     $demon,
@@ -1012,6 +1056,68 @@ render_header((string) $demon['name'], 'list', [
 
 <div class="flex m-center container">
     <main class="left">
+        <?php if ($demonDetailStyle === 'pointercrate'): ?>
+        <section class="panel fade demon-hero-panel demon-detail-pointercrate">
+            <header class="demon-pointercrate-heading">
+                <h1>
+                    <?php if ($prevId !== null): ?><a href="<?= e(demonlist_list_url((string) $prevId, $activeList)) ?>" aria-label="<?= e(t('demon.prev')) ?>"><i class="fa fa-chevron-left"></i></a><?php endif; ?>
+                    <?= e((string) $demon['name']) ?>
+                    <?php if ($activeList === 'ratedplus' && (int) ($demon['rated'] ?? 0) !== 1): ?><span class="ratedplus-level-badge"><?= e(t('list.ratedplus_badge')) ?></span><?php endif; ?>
+                    <?php if ($nextId !== null): ?><a href="<?= e(demonlist_list_url((string) $nextId, $activeList)) ?>" aria-label="<?= e(t('demon.next')) ?>"><i class="fa fa-chevron-right"></i></a><?php endif; ?>
+                </h1>
+                <p class="demon-hero-byline">
+                    <?= e(t('demon.byline_by')) ?> <?= render_creator_credit($demon) ?>, <?= e(t('list.published_by')) ?> <?= render_player_role_link($publisher, $publisherUserId > 0 ? $publisherUserId : null) ?><?php if ($verifier !== ''): ?>, <?= e(t('list.verified_by')) ?> <?= render_player_role_link($verifier, $verifierUserId > 0 ? $verifierUserId : null) ?><?php endif; ?>
+                </p>
+                <?php if ($levelDescription !== ''): ?><blockquote class="demon-description-quote">&ldquo;<?= nl2br(e($levelDescription)) ?>&rdquo;</blockquote><?php endif; ?>
+            </header>
+
+            <?php if ($videoPlayer !== null): ?>
+                <div class="demon-pointercrate-video">
+                    <?php if ($videoPlayer['type'] === 'video'): ?>
+                        <video class="demon-preview-video" controls playsinline preload="metadata"><source src="<?= e($videoPlayer['src']) ?>" type="<?= e((string) ($videoPlayer['mime'] ?? '')) ?>"></video>
+                    <?php else: ?>
+                        <iframe src="<?= e($videoPlayer['src']) ?>" title="<?= e(t('demon.video_iframe_title', ['name' => (string) $demon['name']])) ?>" allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+
+            <div class="demon-pointercrate-info" id="level-info">
+                <?php if ($pointercrateInfoRows === []): ?>
+                    <p class="muted"><?= e(t('demon.no_level_info')) ?></p>
+                <?php else: ?>
+                    <?php foreach ($pointercrateInfoRows as $row): ?>
+                        <?php
+                        $rowLabel = strtolower((string) ($row['label'] ?? '') . ' ' . (string) ($row['key'] ?? ''));
+                        $isSongRow = (string) ($row['field'] ?? '') === 'song'
+                            || str_contains($rowLabel, 'song')
+                            || str_contains($rowLabel, 'music');
+                        $isCreatedRow = (string) ($row['type'] ?? '') === 'custom'
+                            && (str_contains($rowLabel, 'created') || str_contains($rowLabel, 'version'));
+                        $songValue = (string) ($demon['song'] ?? '');
+                        if ((string) ($row['type'] ?? '') === 'custom') {
+                            $customSongKey = demon_level_info_normalize_custom_key((string) ($row['key'] ?? ''));
+                            $songValue = (string) ($levelInfoCustomValues[$customSongKey] ?? $row['default_value'] ?? '');
+                        }
+                        $songValue = trim($songValue);
+                        $songId = preg_match('/\bID\s*:?\s*(\d+)\b/i', $songValue, $songIdMatch) === 1 ? (string) $songIdMatch[1] : '';
+                        ?>
+                        <div class="demon-pointercrate-info-item<?= $isSongRow ? ' is-song' : '' ?><?= $isCreatedRow ? ' is-created' : '' ?>"><strong><?= e((string) ($row['label'] ?? '')) ?></strong><span><?php if ($isSongRow && $songId !== ''): ?><a href="https://www.newgrounds.com/audio/listen/<?= e($songId) ?>" target="_blank" rel="noreferrer"><?= $renderLevelInfoValue($row) ?> <i class="fa fa-external-link-alt" aria-hidden="true"></i></a><?php else: ?><?= $renderLevelInfoValue($row) ?><?php endif; ?></span></div>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </div>
+            <?php if ($showDemonPoints): ?>
+                <div class="demon-pointercrate-scores">
+                    <div class="demon-pointercrate-info-item"><strong><?= e(t('demon.pointercrate_score', ['percent' => '100'])) ?></strong><span><?= e($fullScore) ?></span></div>
+                    <div class="demon-pointercrate-info-item"><strong><?= e(t('demon.pointercrate_score', ['percent' => (string) $requirement])) ?></strong><span><?= e($minimumScore) ?></span></div>
+                </div>
+            <?php endif; ?>
+            <?php if ($demonTags !== []): ?>
+                <div class="demon-tags demon-pointercrate-tags">
+                    <?php foreach ($demonTags as $demonTag): ?><span class="demon-tag" style="<?= e(demon_tag_background_style($demonTag)) ?>"><?= e((string) $demonTag['name']) ?></span><?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+        <?php else: ?>
         <section class="panel fade demon-hero-panel">
             <div class="flex mobile-col demon-hero">
                 <a class="thumb ratio-16-9 demon-hero-thumb<?= thumbnail_is_youtube($thumbUrl) ? ' youtube-thumb' : '' ?>" href="<?= e(safe_href_url((string) $demon['video_url'])) ?>" target="_blank" rel="noreferrer" style="<?= e($thumbStyle) ?>">
@@ -1087,8 +1193,9 @@ render_header((string) $demon['name'], 'list', [
                 </div>
             </div>
         </section>
+        <?php endif; ?>
 
-        <?php if ($videoPlayer !== null): ?>
+        <?php if ($videoPlayer !== null && $demonDetailStyle !== 'pointercrate'): ?>
             <section class="panel fade">
                 <div class="panel-head">
                     <h2><?= e(t('demon.verification_preview')) ?></h2>
@@ -1111,57 +1218,6 @@ render_header((string) $demon['name'], 'list', [
                 <?php endif; ?>
             </section>
         <?php endif; ?>
-
-        <section class="records panel fade">
-            <div class="underlined pad">
-                <h2><?= e(t('demon.records')) ?></h2>
-                <h3><?= e(t('demon.qualify', ['requirement' => $requirement])) ?></h3>
-                <h4><?= e(t('demon.records_submitted', ['count' => count($completions)])) ?></h4>
-            </div>
-
-            <?php if ($completions === []): ?>
-                <h3><?= e(t('demon.no_records')) ?></h3>
-            <?php else: ?>
-                <div class="table-wrap">
-                    <table class="data-table records-table">
-                        <thead>
-                            <tr>
-                                <th class="blue"><?= e(t('demon.record_holder')) ?></th>
-                                <th class="blue"><?= e(t('common.progress')) ?></th>
-                                <th class="blue"><?= e(t('common.enjoyment')) ?></th>
-                                <th class="blue"><?= e(t('demon.video_proof')) ?></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($completions as $completion): ?>
-                                <?php
-                                $progress = (int) ($completion['progress'] ?? 100);
-                                $countryCode = normalize_country_code((string) ($completion['country_code'] ?? ''));
-                                $playerFlag = country_flag_html($countryCode, true);
-                                $playerName = (string) $completion['player'];
-                                $playerLabel = trim((string) ($completion['display_name'] ?? $playerName));
-                                $playerProfileUrl = base_url('players.php?user=' . rawurlencode($playerName));
-                                ?>
-                                <tr>
-                                    <td>
-                                        <span class="player-inline">
-                                            <?= $playerFlag ?><a class="player-link" href="<?= e($playerProfileUrl) ?>" title="<?= e($playerName) ?>"><?= e($playerLabel) ?></a>
-                                        </span>
-                                    </td>
-                                    <td><?= $progress ?>%</td>
-                                    <td><?= $completion['enjoyment'] !== null ? (int) $completion['enjoyment'] . '/10' : '-' ?></td>
-                                    <td>
-                                        <a class="link" target="_blank" rel="noreferrer" href="<?= e(safe_href_url((string) $completion['video_url'])) ?>">
-                                            <?= e(video_host_label((string) $completion['video_url'])) ?>
-                                        </a>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            <?php endif; ?>
-        </section>
 
         <section class="panel fade position-history-panel">
             <details class="history-toggle">
@@ -1228,6 +1284,57 @@ render_header((string) $demon['name'], 'list', [
                     </div>
                 </div>
             </details>
+        </section>
+
+        <section class="records panel fade">
+            <div class="underlined pad">
+                <h2><?= e(t('demon.records')) ?></h2>
+                <h3><?= e(t('demon.qualify', ['requirement' => $requirement])) ?></h3>
+                <h4><?= e(t('demon.records_submitted', ['count' => count($completions)])) ?></h4>
+            </div>
+
+            <?php if ($completions === []): ?>
+                <h3><?= e(t('demon.no_records')) ?></h3>
+            <?php else: ?>
+                <div class="table-wrap">
+                    <table class="data-table records-table">
+                        <thead>
+                            <tr>
+                                <th class="blue"><?= e(t('demon.record_holder')) ?></th>
+                                <th class="blue"><?= e(t('common.progress')) ?></th>
+                                <th class="blue"><?= e(t('common.enjoyment')) ?></th>
+                                <th class="blue"><?= e(t('demon.video_proof')) ?></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($completions as $completion): ?>
+                                <?php
+                                $progress = (int) ($completion['progress'] ?? 100);
+                                $countryCode = normalize_country_code((string) ($completion['country_code'] ?? ''));
+                                $playerFlag = country_flag_html($countryCode, true);
+                                $playerName = (string) $completion['player'];
+                                $playerLabel = trim((string) ($completion['display_name'] ?? $playerName));
+                                $playerProfileUrl = base_url('players.php?user=' . rawurlencode($playerName));
+                                ?>
+                                <tr>
+                                    <td>
+                                        <span class="player-inline">
+                                            <?= $playerFlag ?><a class="player-link" href="<?= e($playerProfileUrl) ?>" title="<?= e($playerName) ?>"><?= e($playerLabel) ?></a>
+                                        </span>
+                                    </td>
+                                    <td><?= $progress ?>%</td>
+                                    <td><?= $completion['enjoyment'] !== null ? (int) $completion['enjoyment'] . '/10' : '-' ?></td>
+                                    <td>
+                                        <a class="link" target="_blank" rel="noreferrer" href="<?= e(safe_href_url((string) $completion['video_url'])) ?>">
+                                            <?= e(video_host_label((string) $completion['video_url'])) ?>
+                                        </a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
         </section>
 
         <section class="panel fade level-comments-panel" id="level-comments">
