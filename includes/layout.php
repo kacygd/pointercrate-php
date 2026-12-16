@@ -87,6 +87,10 @@ function render_header(string $title, string $activeNav = '', array $meta = []):
     if ($metaDescription === '') {
         $metaDescription = app_tagline();
     }
+    $socialDescription = trim((string) ($meta['social_description'] ?? $metaDescription));
+    if ($socialDescription === '') {
+        $socialDescription = $metaDescription;
+    }
 
     $metaType = trim((string) ($meta['type'] ?? 'website'));
     if ($metaType === '') {
@@ -128,17 +132,33 @@ function render_header(string $title, string $activeNav = '', array $meta = []):
     <link rel="canonical" href="<?= e($metaUrl) ?>">
     <meta property="og:site_name" content="<?= e($appName) ?>">
     <meta property="og:type" content="<?= e($metaType) ?>">
-    <meta property="og:title" content="<?= e($pageTitle . ' | ' . $appName) ?>">
-    <meta property="og:description" content="<?= e($metaDescription) ?>">
+    <meta property="og:title" content="<?= e($pageTitle) ?>">
+    <meta property="og:description" content="<?= e($socialDescription) ?>">
     <meta property="og:url" content="<?= e($metaUrl) ?>">
     <?php if ($metaImage !== null): ?>
         <meta property="og:image" content="<?= e($metaImage) ?>">
+        <meta property="og:image:alt" content="<?= e((string) ($meta['image_alt'] ?? $pageTitle)) ?>">
     <?php endif; ?>
     <meta name="twitter:card" content="<?= e($twitterCard) ?>">
-    <meta name="twitter:title" content="<?= e($pageTitle . ' | ' . $appName) ?>">
-    <meta name="twitter:description" content="<?= e($metaDescription) ?>">
+    <meta name="twitter:title" content="<?= e($pageTitle) ?>">
+    <meta name="twitter:description" content="<?= e($socialDescription) ?>">
     <?php if ($metaImage !== null): ?>
         <meta name="twitter:image" content="<?= e($metaImage) ?>">
+    <?php endif; ?>
+    <?php
+    $discordComponentJson = null;
+    if (is_array($meta['discord_component_embed'] ?? null)) {
+        $encodedDiscordComponent = json_encode(
+            $meta['discord_component_embed'],
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+        );
+        if (is_string($encodedDiscordComponent) && strlen($encodedDiscordComponent) <= 3000) {
+            $discordComponentJson = $encodedDiscordComponent;
+        }
+    }
+    ?>
+    <?php if ($discordComponentJson !== null): ?>
+        <script id="discord:component-embed" type="application/json" nonce="<?= e((string) ($GLOBALS['app_csp_nonce'] ?? '')) ?>"><?= $discordComponentJson ?></script>
     <?php endif; ?>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -305,6 +325,8 @@ function render_footer(): void
         'roulette.confirm_reset',
         'roulette.loaded',
         'roulette.load_failed',
+        'demon.copy_permalink',
+        'demon.copied_permalink',
     ]);
     ?>
     </main>

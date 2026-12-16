@@ -2333,10 +2333,28 @@ function demonlist_list_label(string $list): string
 
 function demonlist_list_url(string $path, string $list, array $params = []): string
 {
-    $url = base_url($path);
-    $params['list'] = demonlist_normalize_list($list);
-    $separator = str_contains($url, '?') ? '&' : '?';
-    return $url . $separator . http_build_query($params);
+    $list = demonlist_normalize_list($list);
+    $parsedPath = parse_url($path, PHP_URL_PATH);
+    $routePath = ltrim(is_string($parsedPath) ? $parsedPath : $path, '/');
+    $queryString = parse_url($path, PHP_URL_QUERY);
+    $queryParams = [];
+    if (is_string($queryString) && $queryString !== '') {
+        parse_str($queryString, $queryParams);
+    }
+    $queryParams = array_merge($queryParams, $params);
+    unset($queryParams['list']);
+
+    if ($list === 'ratedplus') {
+        $routePath = preg_replace('/\.php$/i', '', $routePath) ?? $routePath;
+        if ($routePath === 'index') {
+            $routePath = '';
+        }
+        $routePath = 'rated/' . $routePath;
+    }
+
+    $url = base_url($routePath);
+    $query = http_build_query($queryParams);
+    return $query === '' ? $url : $url . (str_contains($url, '?') ? '&' : '?') . $query;
 }
 
 function demonlist_position_for_list(array $demon, string $list): ?int

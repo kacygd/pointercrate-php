@@ -501,6 +501,8 @@ return [
 
     'demon.not_found_title' => 'Không tìm thấy màn chơi',
     'demon.not_found_text' => 'Mục này không tồn tại.',
+    'demon.copy_permalink' => 'Sao chép liên kết level',
+    'demon.copied_permalink' => 'Đã sao chép liên kết level',
     'demon.byline_by' => 'bởi',
     'demon.and' => 'và',
     'demon.more' => 'nữa',

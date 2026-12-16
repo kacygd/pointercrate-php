@@ -1030,12 +1030,212 @@ $metaDescription = t('demon.meta_description', [
     'requirement' => $requirement,
     'points' => $showDemonPoints ? $fullScore : '0.00',
 ]);
+$metaDetails = [];
+if (trim((string) ($demon['level_id'] ?? '')) !== '') {
+    $metaDetails[] = 'Level ID: ' . trim((string) $demon['level_id']);
+}
+if (trim((string) ($demon['difficulty'] ?? '')) !== '') {
+    $metaDetails[] = 'Difficulty: ' . trim((string) $demon['difficulty']);
+}
+if (trim((string) ($demon['level_length'] ?? '')) !== '') {
+    $metaDetails[] = 'Length: ' . trim((string) $demon['level_length']);
+}
+if (($demon['object_count'] ?? null) !== null) {
+    $metaDetails[] = 'Objects: ' . number_format((int) $demon['object_count']);
+}
+if (trim((string) ($demon['song'] ?? '')) !== '') {
+    $metaDetails[] = 'Song: ' . trim((string) $demon['song']);
+}
+foreach ($pointercrateCustomRows as $customRow) {
+    $customKey = demon_level_info_normalize_custom_key((string) ($customRow['key'] ?? ''));
+    $customValue = trim((string) ($levelInfoCustomValues[$customKey] ?? $customRow['default_value'] ?? ''));
+    if ($customValue !== '') {
+        $metaDetails[] = trim((string) ($customRow['label'] ?? 'Level info')) . ': ' . $customValue;
+    }
+}
+if ($showDemonPoints) {
+    $metaDetails[] = 'Score: ' . $fullScore . ' at 100%';
+}
+if ($metaDetails !== []) {
+    $metaDescription .= ' | ' . implode(' | ', $metaDetails);
+}
+if (function_exists('mb_substr')) {
+    $metaDescription = (string) mb_substr($metaDescription, 0, 700, 'UTF-8');
+} else {
+    $metaDescription = substr($metaDescription, 0, 700);
+}
+$socialMetaParts = [];
+$creditParts = [];
+if ($creator !== '') {
+    $creditParts[] = 'by ' . $creator;
+}
+if ($publisher !== '') {
+    $creditParts[] = 'published by ' . $publisher;
+}
+if ($verifier !== '') {
+    $creditParts[] = 'verified by ' . $verifier;
+}
+if ($creditParts !== []) {
+    $socialMetaParts[] = implode(' · ', $creditParts);
+}
+$levelFacts = [];
+if (trim((string) ($demon['level_id'] ?? '')) !== '') {
+    $levelFacts[] = 'Level ID: ' . trim((string) $demon['level_id']);
+}
+if (trim((string) ($demon['difficulty'] ?? '')) !== '') {
+    $levelFacts[] = trim((string) $demon['difficulty']);
+}
+if (trim((string) ($demon['level_length'] ?? '')) !== '') {
+    $levelFacts[] = trim((string) $demon['level_length']);
+}
+if (($demon['object_count'] ?? null) !== null) {
+    $levelFacts[] = number_format((int) $demon['object_count']) . ' objects';
+}
+if ($levelFacts !== []) {
+    $socialMetaParts[] = implode(' · ', $levelFacts);
+}
+$scoreFacts = [];
+if ($showDemonPoints) {
+    $scoreFacts[] = $requirement . '% to qualify';
+    $scoreFacts[] = $fullScore . ' points at 100%';
+}
+if (trim((string) ($demon['song'] ?? '')) !== '') {
+    $scoreFacts[] = 'Song: ' . trim((string) $demon['song']);
+}
+if ($scoreFacts !== []) {
+    $socialMetaParts[] = implode(' · ', $scoreFacts);
+}
+$socialDescription = implode('  |  ', $socialMetaParts);
+$socialDescription = function_exists('mb_substr')
+    ? (string) mb_substr($socialDescription, 0, 450, 'UTF-8')
+    : substr($socialDescription, 0, 450);
+$metaImageUrl = $thumbUrl !== '' ? $thumbUrl : (string) config('app.logo_path', 'logo.png');
+$levelSharePath = $position > 0 ? (string) $position : 'id=' . $id;
+$levelShareUrl = absolute_url(demonlist_list_url($levelSharePath, $activeList));
+$discordComponents = [];
+$discordImageUrl = absolute_url($metaImageUrl);
+
+$discordCredits = [];
+foreach (['by' => $creator, 'published by' => $publisher, 'verified by' => $verifier] as $creditLabel => $creditName) {
+    $creditName = trim((string) $creditName);
+    if ($creditName !== '') {
+        $discordCredits[] = $creditLabel . ' ' . $creditName;
+    }
+}
+$discordHeading = '-# ' . app_name() . ' · ' . demonlist_list_label($activeList)
+    . "\n# **" . $positionedName . '**';
+if ($discordCredits !== []) {
+    $discordHeading .= "\n" . implode(' · ', $discordCredits);
+}
+$discordBadgeParts = [];
+if (trim((string) ($demon['difficulty'] ?? '')) !== '') {
+    $discordBadgeParts[] = trim((string) $demon['difficulty']);
+}
+if (trim((string) ($demon['level_length'] ?? '')) !== '') {
+    $discordBadgeParts[] = trim((string) $demon['level_length']);
+}
+$discordBadge = implode(' · ', $discordBadgeParts);
+$discordHeadingSection = [
+    'type' => 9,
+    'components' => [[
+        'type' => 10,
+        'content' => $discordHeading,
+    ]],
+];
+if ($discordImageUrl !== '') {
+    $discordHeadingSection['accessory'] = [
+        'type' => 11,
+        'media' => ['url' => $discordImageUrl],
+        'description' => (string) $demon['name'] . ' thumbnail',
+    ];
+}
+if ($discordBadge !== '') {
+    $discordHeading .= "\n" . $discordBadge;
+    $discordHeadingSection['components'][0]['content'] = $discordHeading;
+}
+$discordComponents[] = $discordHeadingSection;
+$discordComponents[] = ['type' => 14, 'divider' => true, 'spacing' => 1];
+
+$discordInfoFacts = [];
+if ($positionLabel !== '') {
+    $discordInfoFacts[] = '**Position:** ' . $positionLabel;
+}
+$discordCustomFactCount = 0;
+foreach ($pointercrateCustomRows as $customRow) {
+    if ($discordCustomFactCount >= 4) {
+        break;
+    }
+    $customKey = demon_level_info_normalize_custom_key((string) ($customRow['key'] ?? ''));
+    $customValue = trim((string) ($levelInfoCustomValues[$customKey] ?? $customRow['default_value'] ?? ''));
+    if ($customValue !== '') {
+        $customValue = function_exists('mb_substr')
+            ? (string) mb_substr($customValue, 0, 80, 'UTF-8')
+            : substr($customValue, 0, 80);
+        $discordInfoFacts[] = '**' . trim((string) ($customRow['label'] ?? 'Level Info')) . ':** ' . $customValue;
+        $discordCustomFactCount++;
+    }
+}
+if (trim((string) ($demon['level_id'] ?? '')) !== '') {
+    $levelIdValue = trim((string) $demon['level_id']);
+    $discordInfoFacts[] = '**Level ID:** [' . $levelIdValue . '](' . $levelShareUrl . ')';
+}
+if (trim((string) ($demon['level_length'] ?? '')) !== '') {
+    $discordInfoFacts[] = '**Length:** ' . trim((string) $demon['level_length']);
+}
+if (($demon['object_count'] ?? null) !== null) {
+    $discordInfoFacts[] = '**Objects:** ' . number_format((int) $demon['object_count']);
+}
+if (trim((string) ($demon['difficulty'] ?? '')) !== '') {
+    $discordInfoFacts[] = '**Difficulty:** ' . trim((string) $demon['difficulty']);
+}
+if ($showDemonPoints) {
+    $discordInfoFacts[] = '**Score (100%):** ' . $fullScore;
+    $discordInfoFacts[] = '**Score (' . $requirement . '%):** ' . $minimumScore;
+}
+if (trim((string) ($demon['song'] ?? '')) !== '') {
+    $discordInfoFacts[] = '**Song:** ' . trim((string) $demon['song']);
+}
+$discordInfoLines = [];
+foreach (array_chunk($discordInfoFacts, 2) as $discordFactRow) {
+    $discordInfoLines[] = implode('     ·     ', $discordFactRow);
+}
+if ($discordInfoLines !== []) {
+    $discordComponents[] = ['type' => 10, 'content' => implode("\n", $discordInfoLines)];
+}
+
+$discordActionButtons = [[
+    'type' => 2,
+    'style' => 5,
+    'label' => 'Open Level',
+    'url' => $levelShareUrl,
+]];
+$discordVideoUrl = safe_href_url((string) ($demon['video_url'] ?? ''));
+if ($discordVideoUrl !== '') {
+    $discordActionButtons[] = [
+        'type' => 2,
+        'style' => 5,
+        'label' => 'Watch Verification',
+        'url' => $discordVideoUrl,
+    ];
+}
+$discordComponents[] = ['type' => 1, 'components' => $discordActionButtons];
+$discordComponentEmbed = [
+    'component' => [
+        'type' => 17,
+        'accent_color' => 1686448,
+        'components' => $discordComponents,
+    ],
+];
 
 render_header((string) $demon['name'], 'list', [
     'title' => $positionedName,
     'description' => $metaDescription,
-    'url' => $viewingById ? base_url('id=' . $id) : demonlist_list_url((string) $position, $activeList),
-    'image' => $thumbUrl,
+    'social_description' => $socialDescription,
+    'url' => demonlist_list_url($levelSharePath, $activeList),
+    'type' => 'article',
+    'image' => $metaImageUrl,
+    'image_alt' => t('demon.thumbnail_alt', ['name' => (string) $demon['name']]),
+    'discord_component_embed' => $discordComponentEmbed,
 ]);
 ?>
 
@@ -1061,7 +1261,7 @@ render_header((string) $demon['name'], 'list', [
             <header class="demon-pointercrate-heading">
                 <h1>
                     <?php if ($prevId !== null): ?><a href="<?= e(demonlist_list_url((string) $prevId, $activeList)) ?>" aria-label="<?= e(t('demon.prev')) ?>"><i class="fa fa-chevron-left"></i></a><?php endif; ?>
-                    <?= e((string) $demon['name']) ?>
+                    <span class="demon-copy-level-name" data-copy-level-url="<?= e($levelShareUrl) ?>" role="button" tabindex="0" title="<?= e(t('demon.copy_permalink')) ?>" aria-label="<?= e(t('demon.copy_permalink')) ?>"><?= e((string) $demon['name']) ?></span>
                     <?php if ($activeList === 'ratedplus' && (int) ($demon['rated'] ?? 0) !== 1): ?><span class="ratedplus-level-badge"><?= e(t('list.ratedplus_badge')) ?></span><?php endif; ?>
                     <?php if ($nextId !== null): ?><a href="<?= e(demonlist_list_url((string) $nextId, $activeList)) ?>" aria-label="<?= e(t('demon.next')) ?>"><i class="fa fa-chevron-right"></i></a><?php endif; ?>
                 </h1>
@@ -1127,7 +1327,7 @@ render_header((string) $demon['name'], 'list', [
                 </a>
                 <div class="demon-hero-content">
                     <h1 class="demon-hero-title">
-                        <?= e($positionedName) ?>
+                        <span class="demon-copy-level-name" data-copy-level-url="<?= e($levelShareUrl) ?>" role="button" tabindex="0" title="<?= e(t('demon.copy_permalink')) ?>" aria-label="<?= e(t('demon.copy_permalink')) ?>"><?= e($positionedName) ?></span>
                         <?php if ($activeList === 'ratedplus' && (int) ($demon['rated'] ?? 0) !== 1): ?><span class="ratedplus-level-badge"><?= e(t('list.ratedplus_badge')) ?></span><?php endif; ?>
                     </h1>
                     <p class="demon-hero-byline">

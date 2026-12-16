@@ -79,6 +79,11 @@ RewriteRule ^demon\.php$ pages/demon.php [QSA,L,NC]
 RewriteRule ^(players|guidelines|submit|admin|account|profile|login|logout|register|roulette|time-machine|verify|forgot|reset)\.php$ pages/$1.php [QSA,L,NC]
 
 # Pretty URL routes.
+RewriteRule ^rated/?$ pages/index.php?list=ratedplus [QSA,L,NC]
+RewriteRule ^rated/([0-9]+)/comments/page/([0-9]+)$ pages/demon.php?rank=$1&comment_page=$2&list=ratedplus [QSA,L,NC]
+RewriteRule ^rated/([0-9]+)$ pages/demon.php?rank=$1&list=ratedplus [QSA,L,NC]
+RewriteRule ^rated/id=([0-9]+)$ pages/demon.php?id=$1&list=ratedplus [QSA,L,NC]
+RewriteRule ^rated/(players|guidelines|submit|admin|account|profile|login|logout|register|roulette|time-machine|verify|forgot|reset)$ pages/$1.php?list=ratedplus [QSA,L,NC]
 RewriteRule ^([0-9]+)/comments/page/([0-9]+)$ pages/demon.php?rank=$1&comment_page=$2 [QSA,L,NC]
 RewriteRule ^([0-9]+)$ pages/demon.php?rank=$1 [QSA,L,NC]
 RewriteRule ^id=([0-9]+)$ pages/demon.php?id=$1 [QSA,L,NC]

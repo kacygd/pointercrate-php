@@ -1428,6 +1428,57 @@
     });
   });
 
+  const copyLevelPermalink = async (element) => {
+    const url = element.getAttribute('data-copy-level-url') || '';
+    if (url === '') {
+      return;
+    }
+
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      } catch (error) {
+        copied = false;
+      }
+    }
+
+    if (!copied) {
+      const input = document.createElement('textarea');
+      input.value = url;
+      input.setAttribute('readonly', '');
+      input.style.position = 'fixed';
+      input.style.opacity = '0';
+      document.body.appendChild(input);
+      input.select();
+      copied = document.execCommand('copy');
+      input.remove();
+    }
+
+    if (copied) {
+      const copyLabel = tr('demon.copy_permalink', 'Copy level link');
+      element.setAttribute('title', tr('demon.copied_permalink', 'Level link copied'));
+      element.setAttribute('aria-label', tr('demon.copied_permalink', 'Level link copied'));
+      window.setTimeout(() => {
+        element.setAttribute('title', copyLabel);
+        element.setAttribute('aria-label', copyLabel);
+      }, 1400);
+    }
+  };
+
+  document.querySelectorAll('[data-copy-level-url]').forEach((element) => {
+    element.addEventListener('click', () => {
+      void copyLevelPermalink(element);
+    });
+    element.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        void copyLevelPermalink(element);
+      }
+    });
+  });
+
   const activeAdminTile = document.querySelector('.admin-sidebar .admin-action-tile.is-active');
   if (activeAdminTile instanceof HTMLElement) {
     activeAdminTile.scrollIntoView({ block: 'center' });

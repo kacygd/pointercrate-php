@@ -8291,6 +8291,15 @@ html[data-theme="dark"] .submit-select-suffix select {
   text-decoration: none;
 }
 
+.demon-copy-level-name {
+  cursor: copy;
+}
+
+.demon-copy-level-name:focus-visible {
+  outline: 2px solid var(--color-link, #2784d8);
+  outline-offset: 3px;
+}
+
 .demon-pointercrate-heading .demon-hero-byline {
   width: 100%;
   margin: 0 0 2px;

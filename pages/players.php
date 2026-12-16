@@ -840,7 +840,92 @@ foreach ($players as $player) {
     ];
 }
 
-render_header(t('stats.title'), 'players');
+$isSpecificPlayerProfile = $view === 'players'
+    && $selectedPlayer !== null
+    && (($requestedUserId > 0 && (int) ($selectedPlayer['user_id'] ?? 0) === $requestedUserId)
+        || ($requestedKey !== '' && (string) ($selectedPlayer['key'] ?? '') === $requestedKey));
+$playerPageMeta = [];
+if ($isSpecificPlayerProfile && $selectedPlayer !== null) {
+    $playerUserId = (int) ($selectedPlayer['user_id'] ?? 0);
+    $playerPath = $playerUserId > 0
+        ? 'players.php?uid=' . $playerUserId
+        : 'players.php?user=' . rawurlencode((string) $selectedPlayer['username']);
+    $playerProfileUrl = absolute_url(demonlist_list_url($playerPath, $activeList));
+    $playerDisplayName = trim((string) ($selectedPlayer['display_name'] ?? $selectedPlayer['username']));
+    $playerUsername = trim((string) ($selectedPlayer['username'] ?? ''));
+    $playerCountryCode = normalize_country_code((string) ($selectedPlayer['country_code'] ?? ''));
+    $playerFlagEmoji = country_flag_emoji($playerCountryCode);
+    $playerRankText = $selectedPlayer['rank'] !== null ? '#' . (int) $selectedPlayer['rank'] : t('common.none');
+    $playerHardestText = t('common.none');
+    if (($selectedPlayer['hardest_demon'] ?? null) !== null) {
+        $playerHardestText = ($selectedPlayer['hardest_position'] !== null
+            ? '#' . (int) $selectedPlayer['hardest_position'] . ' '
+            : '') . (string) $selectedPlayer['hardest_demon'];
+    }
+
+    $playerHeading = '-# ' . app_name() . ' · PLAYER RANKING'
+        . "\n# **" . $playerRankText . ' - '
+        . ($playerFlagEmoji !== '' ? $playerFlagEmoji . ' ' : '')
+        . $playerDisplayName . '**';
+    $playerEmbedComponents = [
+        ['type' => 10, 'content' => $playerHeading],
+        ['type' => 14, 'divider' => true, 'spacing' => 2],
+    ];
+
+    $playerInfoLines = [
+        '**' . number_format((float) $selectedPlayer['points'], 2) . ' points**  ·  ' . (int) $selectedPlayer['total_completions'] . ' completions  ·  ' . (int) $selectedPlayer['total_progress_records'] . ' progress',
+        "**Hardest level**\n" . $playerHardestText,
+    ];
+    $playerEmbedComponents[] = ['type' => 10, 'content' => implode("\n\n", $playerInfoLines)];
+    $playerEmbedComponents[] = ['type' => 14, 'divider' => true, 'spacing' => 2];
+    $playerEmbedComponents[] = ['type' => 10, 'content' => "**List placements**\n" . t('list.main') . ' ' . (int) $selectedPlayer['main_records']
+            . ' · ' . t('list.extended') . ' ' . (int) $selectedPlayer['extended_records']
+            . ' · ' . t('list.legacy') . ' ' . (int) $selectedPlayer['legacy_records']];
+    $playerEmbedComponents[] = ['type' => 10, 'content' => "**Community contributions**\n" . count((array) $selectedPlayer['demons_created']) . ' created'
+            . ' · ' . count((array) $selectedPlayer['demons_published']) . ' published'
+            . ' · ' . count((array) $selectedPlayer['demons_verified']) . ' verified'];
+    $playerEmbedComponents[] = ['type' => 14, 'spacing' => 2];
+    $playerEmbedComponents[] = ['type' => 1, 'components' => [
+        [
+            'type' => 2,
+            'style' => 5,
+            'label' => 'Open Player',
+            'url' => $playerProfileUrl,
+        ],
+        [
+            'type' => 2,
+            'style' => 5,
+            'label' => 'Player Rankings',
+            'url' => absolute_url(demonlist_list_url('players.php', $activeList)),
+        ],
+    ]];
+
+    $playerSocialDescription = $playerRankText . ' · ' . number_format((float) $selectedPlayer['points'], 2) . ' points'
+        . ' · Hardest: ' . $playerHardestText
+        . ' · ' . (int) $selectedPlayer['total_completions'] . ' completions';
+    $playerPageMeta = [
+        'title' => $playerDisplayName . ' · Player',
+        'description' => $playerSocialDescription,
+        'social_description' => $playerSocialDescription,
+        'url' => demonlist_list_url($playerPath, $activeList),
+        'type' => 'article',
+        'discord_component_embed' => [
+            'component' => [
+                'type' => 17,
+                'accent_color' => 9127158,
+                'components' => $playerEmbedComponents,
+            ],
+        ],
+    ];
+}
+
+render_header(
+    $isSpecificPlayerProfile && $selectedPlayer !== null
+        ? (string) ($selectedPlayer['display_name'] ?? $selectedPlayer['username'])
+        : t('stats.title'),
+    'players',
+    $playerPageMeta
+);
 ?>
 <section class="panel fade stats-viewer-panel stats-viewer-panel-<?= e($view) ?> stats-viewer-list-<?= e($activeList) ?>">
     <div class="panel-head">

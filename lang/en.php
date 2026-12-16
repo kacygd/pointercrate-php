@@ -501,6 +501,8 @@ return [
 
     'demon.not_found_title' => 'Level not found',
     'demon.not_found_text' => 'This entry does not exist.',
+    'demon.copy_permalink' => 'Copy level link',
+    'demon.copied_permalink' => 'Level link copied',
     'demon.byline_by' => 'by',
     'demon.and' => 'and',
     'demon.more' => 'more',
