@@ -38,9 +38,11 @@ return [
     ],
     'email' => [
         'enabled' => false,
+        'driver' => 'smtp', // smtp | mail
         'smtp_host' => '', // e.g. smtp.gmail.com
         'smtp_port' => 587,
-        'smtp_encryption' => 'tls', // tls | ssl | none
+        'smtp_encryption' => 'tls', // tls (587) | ssl (465) | none
+        'smtp_verify_peer' => true, // Set false only if the host uses a shared/mismatched mail certificate
         'smtp_username' => '',
         'smtp_password' => '',
         'from_address' => '', // required when enabled, e.g. noreply@your-domain.com

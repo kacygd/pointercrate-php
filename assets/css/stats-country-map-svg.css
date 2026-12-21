@@ -1,0 +1,66 @@
+svg {
+  transform-origin: 50% 50%;
+  outline: 0 !important;
+  touch-action: none;
+  user-select: none;
+}
+
+svg:focus,
+svg:focus-visible {
+  outline: 0 !important;
+}
+
+.continent {
+  opacity: 1 !important;
+  transition: opacity 180ms ease;
+}
+
+.continent.map-continent-muted {
+  opacity: 0.14 !important;
+}
+
+.land path,
+.island path,
+.land-with-states path {
+  stroke: var(--color-world-land-stroke, #fff);
+  stroke-width: 5;
+  opacity: 1;
+  transition: fill 180ms ease, opacity 180ms ease;
+}
+
+.land-with-states .state {
+  display: none !important;
+}
+
+.land-with-states:not(.subdivided) .state:not(.selected) {
+  fill: none !important;
+  stroke: none !important;
+}
+
+[data-country-code] {
+  cursor: pointer;
+}
+
+[data-country-code]:focus,
+[data-country-code]:focus-visible {
+  outline: none !important;
+}
+
+svg *:focus,
+svg *:focus-visible {
+  outline: 0 !important;
+}
+
+.continent [data-country-code]:hover path,
+.continent [data-country-code].selected path {
+  fill: var(--color-pc-button-bg, #1688c3) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .continent,
+  .land path,
+  .island path,
+  .land-with-states path {
+    transition: none;
+  }
+}

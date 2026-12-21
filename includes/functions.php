@@ -3267,23 +3267,35 @@ function csrf_cookie_name(): string
 function csrf_token(): string
 {
     $sessionKey = app_session_key('csrf_token');
-    if (empty($_SESSION[$sessionKey])) {
+    if (isset($GLOBALS['app_csrf_tokens'][$sessionKey]) && is_string($GLOBALS['app_csrf_tokens'][$sessionKey])) {
+        return $GLOBALS['app_csrf_tokens'][$sessionKey];
+    }
+
+    $sessionActive = session_status() === PHP_SESSION_ACTIVE;
+    if ($sessionActive && !empty($_SESSION[$sessionKey])) {
+        $token = (string) $_SESSION[$sessionKey];
+    } else {
         $cookieToken = (string) ($_COOKIE[csrf_cookie_name()] ?? '');
         if (preg_match('/^[a-f0-9]{64}$/', $cookieToken) !== 1) {
             $cookieToken = '';
         }
 
-        $_SESSION[$sessionKey] = $cookieToken !== ''
+        $token = $cookieToken !== ''
             ? $cookieToken
             : bin2hex(random_bytes(32));
+        if ($sessionActive) {
+            $_SESSION[$sessionKey] = $token;
+        }
     }
 
-    return (string) $_SESSION[$sessionKey];
+    $GLOBALS['app_csrf_tokens'][$sessionKey] = $token;
+
+    return $token;
 }
 
 function csrf_cookie_sync(): void
 {
-    if (PHP_SAPI === 'cli' || headers_sent() || session_status() !== PHP_SESSION_ACTIVE) {
+    if (PHP_SAPI === 'cli' || headers_sent()) {
         return;
     }
 

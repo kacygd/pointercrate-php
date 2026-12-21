@@ -54,6 +54,53 @@ function admin_safe_transaction_commit(PDO $pdo, bool $transactionStarted, bool 
     }
 }
 
+function admin_log_change(PDO $pdo, string $entityType, int $entityId, string $action, ?array $before, ?array $after): void
+{
+    $stmt = $pdo->prepare('INSERT INTO admin_change_log
+        (actor_user_id, entity_type, entity_id, action, before_data, after_data)
+        VALUES (:actor_user_id, :entity_type, :entity_id, :action, :before_data, :after_data)');
+    $stmt->execute([
+        ':actor_user_id' => current_user_id(),
+        ':entity_type' => $entityType,
+        ':entity_id' => $entityId,
+        ':action' => $action,
+        ':before_data' => $before !== null ? json_encode($before, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) : null,
+        ':after_data' => $after !== null ? json_encode($after, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) : null,
+    ]);
+}
+
+function admin_change_summary(array $entry): string
+{
+    $before = json_decode((string) ($entry['before_data'] ?? ''), true);
+    $after = json_decode((string) ($entry['after_data'] ?? ''), true);
+    $before = is_array($before) ? $before : [];
+    $after = is_array($after) ? $after : [];
+    $keys = array_unique(array_merge(array_keys($before), array_keys($after)));
+    $changes = [];
+    foreach ($keys as $key) {
+        $oldValue = $before[$key] ?? null;
+        $newValue = $after[$key] ?? null;
+        if ($oldValue === $newValue) {
+            continue;
+        }
+        $oldText = is_scalar($oldValue) ? (string) $oldValue : ($oldValue === null ? '—' : '[data]');
+        $newText = is_scalar($newValue) ? (string) $newValue : ($newValue === null ? '—' : '[data]');
+        if (function_exists('mb_strlen') && mb_strlen($oldText . $newText, 'UTF-8') > 120) {
+            $oldText = mb_substr($oldText, 0, 48, 'UTF-8') . '…';
+            $newText = mb_substr($newText, 0, 48, 'UTF-8') . '…';
+        } elseif (strlen($oldText . $newText) > 120) {
+            $oldText = substr($oldText, 0, 48) . '…';
+            $newText = substr($newText, 0, 48) . '…';
+        }
+        $changes[] = (string) $key . ': ' . $oldText . ' → ' . $newText;
+        if (count($changes) >= 4) {
+            break;
+        }
+    }
+
+    return $changes !== [] ? implode(' · ', $changes) : (string) ($entry['action'] ?? 'Updated');
+}
+
 function admin_generate_temporary_password(int $length = 14): string
 {
     $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
@@ -2553,6 +2600,9 @@ if (method_is_post()) {
         $isBannedInput = (string) ($_POST['is_banned'] ?? '0');
         $commentsDisabledInput = (string) ($_POST['comments_disabled'] ?? '0');
         $bonusInput = trim((string) ($_POST['bonus_delta'] ?? '0'));
+        $displayNameInput = normalize_display_name((string) ($_POST['display_name'] ?? ''));
+        $countryInput = strtoupper(trim((string) ($_POST['country_code'] ?? '')));
+        $youtubeChannelInput = trim((string) ($_POST['youtube_channel'] ?? ''));
 
         if ($userId < 1 || !in_array($roleInput, $allowedRoleInputs, true)) {
             flash('error', 'Invalid user update request.');
@@ -2572,6 +2622,19 @@ if (method_is_post()) {
         }
         if (!is_numeric($bonusInput)) {
             flash('error', 'Bonus value must be a valid number.');
+            redirect($redirectTarget);
+        }
+        if ($displayNameInput !== '' && !validate_display_name($displayNameInput)) {
+            flash('error', t('account.error_display_name'));
+            redirect($redirectTarget);
+        }
+        $countryCode = normalize_country_code($countryInput === '' ? null : $countryInput);
+        if ($countryInput !== '' && $countryCode === null) {
+            flash('error', t('account.error_country'));
+            redirect($redirectTarget);
+        }
+        if (strlen($youtubeChannelInput) > 255 || ($youtubeChannelInput !== '' && !valid_http_url($youtubeChannelInput))) {
+            flash('error', 'YouTube channel must be a valid http(s) URL.');
             redirect($redirectTarget);
         }
 
@@ -2594,7 +2657,7 @@ if (method_is_post()) {
         try {
             $pdo->beginTransaction();
 
-            $userStmt = $pdo->prepare('SELECT id, username, role, is_banned, comments_disabled, bonus_points, points FROM users WHERE id = :id LIMIT 1 FOR UPDATE');
+            $userStmt = $pdo->prepare('SELECT id, username, display_name, country_code, youtube_channel, role, is_banned, comments_disabled, bonus_points, points FROM users WHERE id = :id LIMIT 1 FOR UPDATE');
             $userStmt->execute([':id' => $userId]);
             $target = $userStmt->fetch();
             if ($target === false) {
@@ -2632,6 +2695,9 @@ if (method_is_post()) {
             $beforeUserData = [
                 'id' => (int) $target['id'],
                 'username' => (string) $target['username'],
+                'display_name' => $target['display_name'] !== null ? (string) $target['display_name'] : null,
+                'country_code' => $target['country_code'] !== null ? (string) $target['country_code'] : null,
+                'youtube_channel' => $target['youtube_channel'] !== null ? (string) $target['youtube_channel'] : null,
                 'role' => $currentRoleNormalized,
                 'is_banned' => $currentBanned,
                 'comments_disabled' => $currentCommentsDisabled,
@@ -2640,13 +2706,19 @@ if (method_is_post()) {
             ];
 
             $updateUser = $pdo->prepare('UPDATE users
-                                         SET role = :role,
+                                         SET display_name = :display_name,
+                                             country_code = :country_code,
+                                             youtube_channel = :youtube_channel,
+                                             role = :role,
                                              is_banned = :is_banned,
                                              comments_disabled = :comments_disabled,
                                              bonus_points = :bonus_points,
                                              points = ROUND(COALESCE(points, 0.00) + :bonus_delta, 2)
                                          WHERE id = :id');
             $updateUser->execute([
+                ':display_name' => $displayNameInput !== '' ? $displayNameInput : null,
+                ':country_code' => $countryCode,
+                ':youtube_channel' => $youtubeChannelInput !== '' ? $youtubeChannelInput : null,
                 ':role' => $role,
                 ':is_banned' => $isBanned,
                 ':comments_disabled' => $commentsDisabled,
@@ -2658,12 +2730,17 @@ if (method_is_post()) {
             $afterUserData = [
                 'id' => (int) $target['id'],
                 'username' => (string) $target['username'],
+                'display_name' => $displayNameInput !== '' ? $displayNameInput : null,
+                'country_code' => $countryCode,
+                'youtube_channel' => $youtubeChannelInput !== '' ? $youtubeChannelInput : null,
                 'role' => $role,
                 'is_banned' => $isBanned,
                 'comments_disabled' => $commentsDisabled,
                 'bonus_points' => $newBonus,
                 'points' => $newPoints,
             ];
+
+            admin_log_change($pdo, 'user', $userId, 'profile_and_access_updated', $beforeUserData, $afterUserData);
 
             $pdo->commit();
             admin_notify_user_updated($beforeUserData, $afterUserData, $bonusDelta);
@@ -3004,6 +3081,142 @@ if (method_is_post()) {
 
         redirect(admin_section_url('admin-pending-submissions'));
     }
+    if (in_array($action, ['create_completion', 'update_completion'], true) && can_review_submissions()) {
+        $completionId = (int) ($_POST['completion_id'] ?? 0);
+        $levelSearch = is_string($_POST['completion_level_q'] ?? null) ? trim($_POST['completion_level_q']) : '';
+        $playerSearch = is_string($_POST['completion_player_q'] ?? null) ? trim($_POST['completion_player_q']) : '';
+        $recordsUrl = admin_section_url('admin-records', [
+            'completion_level_q' => $levelSearch,
+            'completion_player_q' => $playerSearch,
+        ]);
+        if (!validate_csrf($_POST['_token'] ?? null)) {
+            flash('error', t('flash.invalid_token'));
+            redirect($recordsUrl);
+        }
+
+        $demonId = (int) ($_POST['demon_id'] ?? 0);
+        $player = normalize_display_name((string) ($_POST['player'] ?? ''));
+        $videoUrl = trim((string) ($_POST['video_url'] ?? ''));
+        $progressInput = trim((string) ($_POST['progress'] ?? '100'));
+        $enjoymentInput = trim((string) ($_POST['enjoyment'] ?? ''));
+        $placementInput = trim((string) ($_POST['placement'] ?? ''));
+        $notes = trim((string) ($_POST['notes'] ?? ''));
+        if (function_exists('mb_substr')) {
+            $player = (string) mb_substr($player, 0, 120, 'UTF-8');
+        } else {
+            $player = substr($player, 0, 120);
+        }
+        if ($demonId < 1 || $player === '' || !ctype_digit($progressInput) || (int) $progressInput < 1 || (int) $progressInput > 100) {
+            flash('error', 'Choose a level, enter a player name, and set progress from 1% to 100%.');
+            redirect($recordsUrl);
+        }
+        if ($videoUrl === '' || strlen($videoUrl) > 255 || !valid_http_url($videoUrl)) {
+            flash('error', 'A valid record video URL is required.');
+            redirect($recordsUrl);
+        }
+        $enjoyment = null;
+        if ($enjoymentInput !== '') {
+            if (!ctype_digit($enjoymentInput) || (int) $enjoymentInput > 10) {
+                flash('error', 'Enjoyment must be between 0 and 10.');
+                redirect($recordsUrl);
+            }
+            $enjoyment = (int) $enjoymentInput;
+        }
+        $placement = null;
+        if ($placementInput !== '') {
+            if (!ctype_digit($placementInput) || (int) $placementInput < 1) {
+                flash('error', 'Placement must be a positive number.');
+                redirect($recordsUrl);
+            }
+            $placement = (int) $placementInput;
+        }
+
+        $pdo = db();
+        try {
+            $pdo->beginTransaction();
+            $demonStmt = $pdo->prepare('SELECT id FROM demons WHERE id = :id LIMIT 1');
+            $demonStmt->execute([':id' => $demonId]);
+            if ($demonStmt->fetchColumn() === false) {
+                throw new RuntimeException('Level not found.');
+            }
+
+            $duplicateStmt = $pdo->prepare('SELECT id FROM completions WHERE demon_id = :demon_id AND player = :player AND id <> :completion_id LIMIT 1');
+            $duplicateStmt->execute([
+                ':demon_id' => $demonId,
+                ':player' => $player,
+                ':completion_id' => $action === 'update_completion' ? $completionId : 0,
+            ]);
+            if ($duplicateStmt->fetchColumn() !== false) {
+                throw new RuntimeException('This player already has a record on the selected level.');
+            }
+
+            $after = [
+                'demon_id' => $demonId,
+                'player' => $player,
+                'video_url' => $videoUrl,
+                'progress' => (int) $progressInput,
+                'enjoyment' => $enjoyment,
+                'placement' => $placement,
+                'notes' => $notes !== '' ? $notes : null,
+            ];
+            if ($action === 'update_completion') {
+                if ($completionId < 1) {
+                    throw new RuntimeException('Invalid completion record.');
+                }
+                $beforeStmt = $pdo->prepare('SELECT id, demon_id, player, video_url, progress, enjoyment, placement, notes FROM completions WHERE id = :id LIMIT 1 FOR UPDATE');
+                $beforeStmt->execute([':id' => $completionId]);
+                $before = $beforeStmt->fetch();
+                if ($before === false) {
+                    throw new RuntimeException('Completion record not found.');
+                }
+                $updateStmt = $pdo->prepare('UPDATE completions
+                    SET demon_id = :demon_id, player = :player, video_url = :video_url,
+                        progress = :progress, enjoyment = :enjoyment, placement = :placement, notes = :notes
+                    WHERE id = :id');
+                $updateStmt->execute([
+                    ':demon_id' => $demonId,
+                    ':player' => $player,
+                    ':video_url' => $videoUrl,
+                    ':progress' => (int) $progressInput,
+                    ':enjoyment' => $enjoyment,
+                    ':placement' => $placement,
+                    ':notes' => $notes !== '' ? $notes : null,
+                    ':id' => $completionId,
+                ]);
+                admin_log_change($pdo, 'completion', $completionId, 'updated', $before, $after);
+            } else {
+                if ($placement === null) {
+                    $placementStmt = $pdo->prepare('SELECT COALESCE(MAX(placement), 0) + 1 FROM completions WHERE demon_id = :demon_id');
+                    $placementStmt->execute([':demon_id' => $demonId]);
+                    $after['placement'] = (int) $placementStmt->fetchColumn();
+                }
+                $insertStmt = $pdo->prepare('INSERT INTO completions
+                    (demon_id, player, video_url, progress, enjoyment, placement, notes)
+                    VALUES (:demon_id, :player, :video_url, :progress, :enjoyment, :placement, :notes)');
+                $insertStmt->execute([
+                    ':demon_id' => $demonId,
+                    ':player' => $player,
+                    ':video_url' => $videoUrl,
+                    ':progress' => (int) $progressInput,
+                    ':enjoyment' => $enjoyment,
+                    ':placement' => $after['placement'],
+                    ':notes' => $notes !== '' ? $notes : null,
+                ]);
+                $completionId = (int) $pdo->lastInsertId();
+                admin_log_change($pdo, 'completion', $completionId, 'created', null, $after);
+            }
+            demonlist_sync_user_points($pdo);
+            $pdo->commit();
+            flash('success', $action === 'update_completion' ? 'Record updated.' : 'Record added.');
+        } catch (Throwable $throwable) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            flash('error', $throwable->getMessage());
+        }
+        redirect($recordsUrl);
+    }
+
     if ($action === 'delete_completion' && can_review_submissions()) {
         if (!validate_csrf($_POST['_token'] ?? null)) {
             flash('error', t('flash.invalid_token'));
@@ -3027,7 +3240,7 @@ if (method_is_post()) {
         try {
             $pdo->beginTransaction();
 
-            $completionStmt = $pdo->prepare('SELECT c.id, c.player, d.name AS demon_name
+            $completionStmt = $pdo->prepare('SELECT c.id, c.demon_id, c.player, c.video_url, c.progress, c.enjoyment, c.placement, c.notes, d.name AS demon_name
                                              FROM completions c
                                              INNER JOIN demons d ON d.id = c.demon_id
                                              WHERE c.id = :id
@@ -3044,6 +3257,8 @@ if (method_is_post()) {
             if ($deleteStmt->rowCount() !== 1) {
                 throw new RuntimeException('Completion record could not be deleted.');
             }
+
+            admin_log_change($pdo, 'completion', $completionId, 'deleted', $completion, null);
 
             demonlist_sync_user_points($pdo);
             $pdo->commit();
@@ -3082,6 +3297,7 @@ if (!is_admin()) {
 }
 
 $adminPdo = db();
+$hasUserDisplayName = admin_column_exists($adminPdo, 'users', 'display_name');
 $hasBonusPoints = admin_column_exists($adminPdo, 'users', 'bonus_points');
 $hasUserBanned = admin_column_exists($adminPdo, 'users', 'is_banned');
 $hasUserCommentsDisabled = admin_column_exists($adminPdo, 'users', 'comments_disabled');
@@ -3198,7 +3414,7 @@ if ($activeSection === 'admin-records') {
             $params[':player_search'] = '%' . strtr($completionPlayerQuery, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
         }
 
-        $recordsSql = 'SELECT c.id, c.player, c.progress, c.placement, c.created_at, d.name AS demon_name
+        $recordsSql = 'SELECT c.id, c.demon_id, c.player, c.video_url, c.progress, c.enjoyment, c.placement, c.notes, c.created_at, d.name AS demon_name
                        FROM completions c
                        INNER JOIN demons d ON d.id = c.demon_id
                        WHERE ' . implode(' AND ', $where) . '
@@ -3207,6 +3423,18 @@ if ($activeSection === 'admin-records') {
         $recordsStmt->execute($params);
         $completionRecords = $recordsStmt->fetchAll();
     }
+}
+$completionDemons = $activeSection === 'admin-records'
+    ? $adminPdo->query('SELECT id, name, position FROM demons ORDER BY position ASC')->fetchAll()
+    : [];
+$recentAdminChanges = [];
+if (in_array($activeSection, ['admin-records', 'admin-user-management'], true) && table_exists('admin_change_log', $adminPdo)) {
+    $recentAdminChanges = $adminPdo->query('SELECT l.id, l.entity_type, l.entity_id, l.action, l.before_data, l.after_data, l.created_at,
+                                                   u.username AS actor_username
+                                            FROM admin_change_log l
+                                            LEFT JOIN users u ON u.id = l.actor_user_id
+                                            ORDER BY l.created_at DESC, l.id DESC
+                                            LIMIT 30')->fetchAll();
 }
 
 $topOnePoints = 0.0;
@@ -3279,8 +3507,10 @@ if ($activeSection === 'admin-user-management' && $usersQuery !== '') {
     $usersSelectFields = [
         'id',
         'username',
+        $hasUserDisplayName ? 'display_name' : 'NULL AS display_name',
         'email',
         'country_code',
+        'youtube_channel',
         $hasUserLastIp ? 'last_ip' : 'NULL AS last_ip',
         'role',
         'points',
@@ -3291,11 +3521,15 @@ if ($activeSection === 'admin-user-management' && $usersQuery !== '') {
     ];
     $usersSql = 'SELECT ' . implode(', ', $usersSelectFields) . '
                  FROM users
-                 WHERE username LIKE :users_query
+                 WHERE username LIKE :users_query' . ($hasUserDisplayName ? ' OR display_name LIKE :display_query' : '') . '
                  ORDER BY created_at DESC
                  LIMIT 20';
     $usersStmt = $adminPdo->prepare($usersSql);
-    $usersStmt->execute([':users_query' => '%' . $usersQuery . '%']);
+    $userSearchParams = [':users_query' => '%' . $usersQuery . '%'];
+    if ($hasUserDisplayName) {
+        $userSearchParams[':display_query'] = '%' . $usersQuery . '%';
+    }
+    $usersStmt->execute($userSearchParams);
     $users = $usersStmt->fetchAll();
 }
 
@@ -4817,7 +5051,7 @@ render_header(t('admin.title'), 'admin');
                     $countryCode = normalize_country_code((string) ($member['country_code'] ?? ''));
                     $countryText = country_flag_html($countryCode);
                     ?>
-                    <tr data-user-row data-search-value="<?= e(strtolower((string) $member['username'] . ' ' . (string) ($member['email'] ?? '') . ' ' . (string) ($member['last_ip'] ?? '') . ' ' . (string) $member['role'] . ' ' . ($isBanned ? 'banned' : 'active') . ' ' . ($commentsDisabledForUser ? 'comments disabled' : 'comments enabled'))) ?>">
+                    <tr data-user-row data-search-value="<?= e(strtolower((string) $member['username'] . ' ' . (string) ($member['display_name'] ?? '') . ' ' . (string) ($member['email'] ?? '') . ' ' . (string) ($member['last_ip'] ?? '') . ' ' . (string) $member['role'] . ' ' . ($isBanned ? 'banned' : 'active') . ' ' . ($commentsDisabledForUser ? 'comments disabled' : 'comments enabled'))) ?>">
                         <td>#<?= (int) $member['id'] ?></td>
                         <td>
                             <div class="admin-user-identity">
@@ -4825,6 +5059,9 @@ render_header(t('admin.title'), 'admin');
                                     <span class="admin-user-country"><?= $countryText ?></span>
                                 <?php endif; ?>
                                 <b title="<?= e((string) $member['username']) ?>"><?= e((string) $member['username']) ?></b>
+                                <?php if (trim((string) ($member['display_name'] ?? '')) !== '' && (string) $member['display_name'] !== (string) $member['username']): ?>
+                                    <small class="muted"><?= e((string) $member['display_name']) ?></small>
+                                <?php endif; ?>
                             </div>
                         </td>
                         <td><?= e((string) ($member['email'] ?: '-')) ?></td>
@@ -4843,6 +5080,18 @@ render_header(t('admin.title'), 'admin');
                                 <input type="hidden" name="users_q" value="<?= e($usersQuery) ?>">
 
                                 <div class="admin-user-edit-controls">
+                                    <label class="admin-user-edit-field">
+                                        <span><?= e(t('account.display_name')) ?></span>
+                                        <input type="text" name="display_name" maxlength="40" value="<?= e((string) ($member['display_name'] ?? '')) ?>" placeholder="<?= e((string) $member['username']) ?>">
+                                    </label>
+                                    <label class="admin-user-edit-field">
+                                        <span><?= e(t('account.country')) ?> (ISO)</span>
+                                        <input type="text" name="country_code" maxlength="2" pattern="[A-Za-z]{2}" value="<?= e((string) ($member['country_code'] ?? '')) ?>" placeholder="US">
+                                    </label>
+                                    <label class="admin-user-edit-field">
+                                        <span><?= e(t('account.youtube_channel')) ?></span>
+                                        <input type="url" name="youtube_channel" maxlength="255" value="<?= e((string) ($member['youtube_channel'] ?? '')) ?>" placeholder="https://youtube.com/@name">
+                                    </label>
                                     <label class="admin-user-edit-field">
                                         <span><?= e(t('common.role')) ?></span>
                                         <?php if ($canManageUserRoles): ?>
@@ -4900,6 +5149,32 @@ render_header(t('admin.title'), 'admin');
             </tbody>
         </table>
     </div>
+</section>
+<?php endif; ?>
+
+<?php if (in_array($activeSection, ['admin-records', 'admin-user-management'], true)): ?>
+<section class="panel fade admin-tool-section admin-list-section" id="admin-change-history">
+    <div class="panel-head"><h2>Recent admin changes</h2></div>
+    <?php if ($recentAdminChanges === []): ?>
+        <p class="muted">No manual changes have been recorded yet.</p>
+    <?php else: ?>
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Time</th><th>Admin</th><th>Target</th><th>Action</th><th>Changes</th></tr></thead>
+                <tbody>
+                    <?php foreach ($recentAdminChanges as $change): ?>
+                        <tr>
+                            <td><?= e((string) $change['created_at']) ?></td>
+                            <td><?= e((string) ($change['actor_username'] ?: 'Deleted user')) ?></td>
+                            <td><?= e((string) $change['entity_type']) ?> #<?= (int) $change['entity_id'] ?></td>
+                            <td><?= e((string) $change['action']) ?></td>
+                            <td><?= e(admin_change_summary($change)) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
 </section>
 <?php endif; ?>
 
@@ -5020,6 +5295,25 @@ render_header(t('admin.title'), 'admin');
         <h2><?= e(t('admin.completion_records')) ?></h2>
     </div>
     <p class="muted"><?= e(t('admin.completion_records_desc')) ?></p>
+    <details class="admin-manual-record-form">
+        <summary class="button blue hover small">Add record manually</summary>
+        <form method="post" action="<?= e(admin_section_url('admin-records')) ?>">
+            <input type="hidden" name="_token" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="action" value="create_completion">
+            <input type="hidden" name="completion_level_q" value="<?= e($completionLevelQuery) ?>">
+            <input type="hidden" name="completion_player_q" value="<?= e($completionPlayerQuery) ?>">
+            <div class="admin-completion-edit-grid">
+                <label class="field"><span>Level</span><select name="demon_id" required><option value="">Choose a level</option><?php foreach ($completionDemons as $recordDemon): ?><option value="<?= (int) $recordDemon['id'] ?>">#<?= (int) $recordDemon['position'] ?> - <?= e((string) $recordDemon['name']) ?></option><?php endforeach; ?></select></label>
+                <label class="field"><span><?= e(t('common.player')) ?></span><input name="player" maxlength="120" required></label>
+                <label class="field"><span><?= e(t('common.progress')) ?> (%)</span><input type="number" name="progress" min="1" max="100" value="100" required></label>
+                <label class="field"><span><?= e(t('admin.record_placement')) ?> (optional)</span><input type="number" name="placement" min="1"></label>
+                <label class="field"><span><?= e(t('common.enjoyment')) ?> (0-10)</span><input type="number" name="enjoyment" min="0" max="10"></label>
+                <label class="field"><span>Video URL</span><input type="url" name="video_url" maxlength="255" required></label>
+                <label class="field admin-completion-notes"><span>Notes</span><textarea name="notes" rows="2"></textarea></label>
+            </div>
+            <button class="button blue hover small" type="submit">Add record</button>
+        </form>
+    </details>
     <form class="admin-records-toolbar" method="get" action="<?= e(base_url('admin.php')) ?>">
         <input type="hidden" name="section" value="admin-records">
         <div class="admin-records-filter-grid">
@@ -5057,7 +5351,7 @@ render_header(t('admin.title'), 'admin');
                     <th><?= e(t('common.progress')) ?></th>
                     <th><?= e(t('admin.record_placement')) ?></th>
                     <th><?= e(t('common.created')) ?></th>
-                    <th><?= e(t('common.delete')) ?></th>
+                    <th>Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -5073,6 +5367,24 @@ render_header(t('admin.title'), 'admin');
                         <td><?= $record['placement'] !== null ? '#' . (int) $record['placement'] : '-' ?></td>
                         <td><?= e((string) $record['created_at']) ?></td>
                         <td>
+                            <details class="admin-record-row-edit">
+                                <summary class="button white hover small"><?= e(t('common.edit')) ?></summary>
+                                <form method="post" action="<?= e(admin_section_url('admin-records')) ?>">
+                                    <input type="hidden" name="_token" value="<?= e(csrf_token()) ?>">
+                                    <input type="hidden" name="action" value="update_completion">
+                                    <input type="hidden" name="completion_id" value="<?= (int) $record['id'] ?>">
+                                    <input type="hidden" name="completion_level_q" value="<?= e($completionLevelQuery) ?>">
+                                    <input type="hidden" name="completion_player_q" value="<?= e($completionPlayerQuery) ?>">
+                                    <label class="field"><span>Level</span><select name="demon_id" required><?php foreach ($completionDemons as $recordDemon): ?><option value="<?= (int) $recordDemon['id'] ?>" <?= (int) $recordDemon['id'] === (int) $record['demon_id'] ? 'selected' : '' ?>>#<?= (int) $recordDemon['position'] ?> - <?= e((string) $recordDemon['name']) ?></option><?php endforeach; ?></select></label>
+                                    <label class="field"><span><?= e(t('common.player')) ?></span><input name="player" maxlength="120" value="<?= e((string) $record['player']) ?>" required></label>
+                                    <label class="field"><span><?= e(t('common.progress')) ?> (%)</span><input type="number" name="progress" min="1" max="100" value="<?= (int) $record['progress'] ?>" required></label>
+                                    <label class="field"><span><?= e(t('admin.record_placement')) ?></span><input type="number" name="placement" min="1" value="<?= $record['placement'] !== null ? (int) $record['placement'] : '' ?>"></label>
+                                    <label class="field"><span><?= e(t('common.enjoyment')) ?> (0-10)</span><input type="number" name="enjoyment" min="0" max="10" value="<?= $record['enjoyment'] !== null ? (int) $record['enjoyment'] : '' ?>"></label>
+                                    <label class="field"><span>Video URL</span><input type="url" name="video_url" maxlength="255" value="<?= e((string) $record['video_url']) ?>" required></label>
+                                    <label class="field"><span>Notes</span><textarea name="notes" rows="2"><?= e((string) ($record['notes'] ?? '')) ?></textarea></label>
+                                    <button class="button blue hover small" type="submit"><?= e(t('common.save')) ?></button>
+                                </form>
+                            </details>
                             <form method="post" action="<?= e(admin_section_url('admin-records')) ?>">
                                 <input type="hidden" name="_token" value="<?= e(csrf_token()) ?>">
                                 <input type="hidden" name="action" value="delete_completion">

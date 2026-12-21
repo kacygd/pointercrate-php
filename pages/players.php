@@ -49,9 +49,14 @@ function render_stats_demon_links(array $demons, bool $useLabel = false): string
         }
 
         $url = trim((string) ($demon['url'] ?? ''));
+        $isMain = !empty($demon['is_main']);
         if ($url !== '') {
-            $class = 'link stats-demon-link' . (!empty($demon['is_ratedplus_only']) ? ' ratedplus-only-link' : '');
+            $class = 'link stats-demon-link'
+                . ($isMain ? ' stats-demon-link-main' : '')
+                . (!empty($demon['is_ratedplus_only']) ? ' ratedplus-only-link' : '');
             $parts[] = '<a class="' . $class . '" href="' . e($url) . '">' . e($label) . '</a>';
+        } elseif ($isMain) {
+            $parts[] = '<span class="stats-demon-link-main">' . e($label) . '</span>';
         } else {
             $parts[] = e($label);
         }
@@ -254,11 +259,13 @@ foreach ($demons as $demon) {
     $demonPosition = (int) $demon['position'];
     $legacy = (int) $demon['legacy'] === 1;
     $isRankedEntry = demonlist_is_ranked_entry($demonPosition, $legacy);
+    $isMainDemon = demonlist_list_bucket($demonPosition, $legacy) === 'main';
     $isRatedPlusOnly = $activeList === 'ratedplus' && (int) ($demon['rated'] ?? 0) !== 1;
     $demonItem = [
         'id' => $demonId,
         'name' => $demonName,
         'position' => $demonPosition,
+        'is_main' => $isMainDemon,
         'is_ratedplus_only' => $isRatedPlusOnly,
         'url' => demonlist_list_url((string) $demonPosition, $activeList),
     ];
@@ -360,6 +367,7 @@ foreach ($records as $record) {
             'id' => $demonId,
             'name' => $demonName,
             'position' => $position,
+            'is_main' => $listBucket === 'main',
             'is_ratedplus_only' => $isRatedPlusOnly,
             'url' => demonlist_list_url((string) $position, $activeList),
         ];
@@ -382,6 +390,7 @@ foreach ($records as $record) {
             'id' => $demonId,
             'name' => $demonName,
             'position' => $position,
+            'is_main' => $listBucket === 'main',
             'is_ratedplus_only' => $isRatedPlusOnly,
             'label' => $demonName . ' (' . $progress . '%)',
             'url' => demonlist_list_url((string) $position, $activeList),
@@ -557,6 +566,11 @@ asort($countriesWithPlayers, SORT_NATURAL | SORT_FLAG_CASE);
 
 $requestedUserId = (int) ($_GET['uid'] ?? 0);
 $requestedKey = strtolower(trim((string) ($_GET['user'] ?? '')));
+$view = strtolower(trim((string) ($_GET['view'] ?? 'players')));
+if (!in_array($view, ['players', 'countries'], true)) {
+    $view = 'players';
+}
+
 $requestedCountry = strtoupper(trim((string) ($_GET['country'] ?? '')));
 if ($requestedCountry === 'WORLD') {
     $requestedCountry = '';
@@ -564,8 +578,6 @@ if ($requestedCountry === 'WORLD') {
 if ($requestedCountry !== '' && !isset($countriesWithPlayers[$requestedCountry])) {
     $requestedCountry = '';
 }
-
-$view = (($_GET['view'] ?? '') === 'countries') ? 'countries' : 'players';
 
 $countryStats = [];
 foreach ($players as $player) {
@@ -726,8 +738,26 @@ if ($requestedCountry !== '') {
     }
 }
 $selectedCountry = $countryStatsList[$selectedCountryIndex] ?? null;
+$countryMapData = [];
+foreach ($countryStatsList as $countryEntry) {
+    $countryCode = normalize_country_code((string) ($countryEntry['country_code'] ?? ''));
+    if ($countryCode === null) {
+        continue;
+    }
 
-$selectedIndex = 0;
+    $countryMapData[$countryCode] = [
+        'name' => (string) $countryEntry['country_name'],
+        'rank' => $countryEntry['rank'] !== null ? (int) $countryEntry['rank'] : null,
+        'points' => (float) $countryEntry['total_points'],
+        'players' => (int) $countryEntry['player_count'],
+        'url' => demonlist_list_url(
+            'players.php?view=countries&country=' . rawurlencode($countryCode),
+            $activeList
+        ),
+    ];
+}
+
+$selectedIndex = -1;
 
 if ($players !== []) {
     if ($requestedUserId > 0) {
@@ -744,25 +774,11 @@ if ($players !== []) {
                 break;
             }
         }
-    } elseif ($requestedCountry !== '') {
-        foreach ($players as $index => $player) {
-            $countryCode = normalize_country_code((string) ($player['country_code'] ?? ''));
-            if ($countryCode === $requestedCountry) {
-                $selectedIndex = $index;
-                break;
-            }
-        }
-    } else {
-        foreach ($players as $index => $player) {
-            if ($player['rank'] !== null) {
-                $selectedIndex = $index;
-                break;
-            }
-        }
     }
 }
 
-$selectedPlayer = $players[$selectedIndex] ?? null;
+$hasSelectedPlayer = $selectedIndex >= 0 && isset($players[$selectedIndex]);
+$selectedPlayer = $players[$selectedIndex] ?? ($players[0] ?? null);
 
 $serializeDemonItems = static function (array $items, bool $useLabel = false): array {
     $result = [];
@@ -779,6 +795,7 @@ $serializeDemonItems = static function (array $items, bool $useLabel = false): a
         $result[] = [
             'name' => $name,
             'position' => isset($item['position']) ? (int) $item['position'] : null,
+            'is_main' => !empty($item['is_main']),
             'is_ratedplus_only' => !empty($item['is_ratedplus_only']),
             'url' => trim((string) ($item['url'] ?? '')),
             'label' => $useLabel ? trim((string) ($item['label'] ?? $name)) : null,
@@ -927,7 +944,7 @@ render_header(
     $playerPageMeta
 );
 ?>
-<section class="panel fade stats-viewer-panel stats-viewer-panel-<?= e($view) ?> stats-viewer-list-<?= e($activeList) ?>">
+<section class="panel <?= $countryMapData === [] ? 'fade' : '' ?> stats-viewer-panel stats-viewer-panel-<?= e($view) ?> stats-viewer-list-<?= e($activeList) ?><?= $countryMapData !== [] ? ' stats-viewer-panel-has-map' : '' ?>">
     <div class="panel-head">
         <h1><?= e(t('stats.title')) ?></h1>
         <p><?= e(t('stats.intro')) ?></p>
@@ -936,16 +953,29 @@ render_header(
         <?php endif; ?>
     </div>
 
-    <div class="stats-viewer-tabs">
-        <a class="button <?= $view === 'players' ? 'blue' : 'white' ?> hover small" href="<?= e(demonlist_list_url('players.php', $activeList)) ?>"><?= e(t('stats.players_tab')) ?></a>
-        <a class="button <?= $view === 'countries' ? 'blue' : 'white' ?> hover small" href="<?= e(demonlist_list_url('players.php?view=countries', $activeList)) ?>"><?= e(t('stats.countries_tab')) ?></a>
-        <?php if ($ratedPlusEnabled): ?>
-            <a class="button <?= $activeList === 'ratedplus' ? 'blue' : 'white' ?> hover small" href="<?= e(demonlist_list_url('players.php' . ($view === 'countries' ? '?view=countries' : ''), 'ratedplus')) ?>"><?= e(t('list.ratedplus')) ?></a>
-        <?php endif; ?>
-        <a class="button <?= $activeList === 'demonlist' ? 'blue' : 'white' ?> hover small" href="<?= e(demonlist_list_url('players.php' . ($view === 'countries' ? '?view=countries' : ''), 'demonlist')) ?>"><?= e(t('list.demonlist')) ?></a>
-    </div>
+    <nav class="stats-viewer-tabs" aria-label="<?= e(t('stats.title')) ?>">
+        <a
+            class="button white hover<?= $view === 'players' ? ' active' : '' ?>"
+            href="<?= e(demonlist_list_url('players.php?view=players', $activeList)) ?>"
+            <?= $view === 'players' ? 'aria-current="page"' : '' ?>
+        ><?= e(t('stats.players_tab')) ?></a>
+        <a
+            class="button white hover<?= $view === 'countries' ? ' active' : '' ?>"
+            href="<?= e(demonlist_list_url('players.php?view=countries', $activeList)) ?>"
+            <?= $view === 'countries' ? 'aria-current="page"' : '' ?>
+        ><?= e(t('stats.countries_tab')) ?></a>
+    </nav>
 
+    <?php if ($countryMapData !== []): ?>
+        <?php require dirname(__DIR__) . '/includes/stats_country_map.php'; ?>
+    <?php endif; ?>
+
+    <div class="stats-viewer-layout">
+        <div class="stats-viewer-main">
     <?php if ($view === 'countries'): ?>
+        <header class="stats-viewer-main-heading">
+            <h2><?= e(t('stats.title')) ?> - <?= e(t('stats.countries_tab')) ?></h2>
+        </header>
         <?php if ($countryStatsList === [] || $selectedCountry === null): ?>
             <p class="muted"><?= e(t('stats.no_country')) ?></p>
         <?php else: ?>
@@ -959,11 +989,16 @@ render_header(
             ?>
             <div class="stats-viewer-grid">
                 <aside class="stats-viewer-sidebar">
+                    <label class="stats-viewer-search stats-country-search" for="stats-country-search">
+                        <i class="fa fa-search" aria-hidden="true"></i>
+                        <input id="stats-country-search" type="text" placeholder="<?= e(t('stats.search_countries')) ?>" autocomplete="off">
+                        <button id="stats-country-search-clear" type="button" aria-label="<?= e(t('stats.clear_search')) ?>">&times;</button>
+                    </label>
                     <ul class="stats-player-list">
                         <?php foreach ($countryStatsList as $index => $countryEntry): ?>
                             <?php $countryRankLabel = $countryEntry['rank'] !== null ? '#' . (int) $countryEntry['rank'] : '-'; ?>
-                            <li class="stats-player-item <?= $index === $selectedCountryIndex ? 'active' : '' ?>">
-                                <a class="stats-player-button" href="<?= e(demonlist_list_url('players.php?view=countries&country=' . rawurlencode((string) $countryEntry['country_code']), $activeList)) ?>">
+                            <li class="stats-player-item <?= $index === $selectedCountryIndex ? 'active' : '' ?>" data-country-search="<?= e(strtolower((string) $countryEntry['country_name'] . ' ' . (string) $countryEntry['country_code'])) ?>">
+                                <a class="stats-player-button" data-country-code="<?= e((string) $countryEntry['country_code']) ?>" href="<?= e(demonlist_list_url('players.php?view=countries&country=' . rawurlencode((string) $countryEntry['country_code']), $activeList)) ?>">
                                     <span class="stats-player-rank"><?= e($countryRankLabel) ?></span>
                                     <span class="stats-player-name"><?= country_flag_html((string) $countryEntry['country_code'], true) ?><span><?= e((string) $countryEntry['country_name']) ?></span></span>
                                     <span class="stats-player-score"><?= e(number_format((float) $countryEntry['total_points'], 2)) ?></span>
@@ -1074,10 +1109,6 @@ render_header(
                                             <dd><?= (int) $countryMember['completions'] ?></dd>
                                         </div>
                                         <div>
-                                            <dt><?= e(t('common.progress')) ?></dt>
-                                            <dd><?= (int) $countryMember['progress_records'] ?></dd>
-                                        </div>
-                                        <div>
                                             <dt><?= e(t('stats.hardest_demon')) ?></dt>
                                             <dd><?= e($memberHardest) ?></dd>
                                         </div>
@@ -1089,31 +1120,38 @@ render_header(
                 </section>
             </div>
         <?php endif; ?>
-    <?php elseif ($players === [] || $selectedPlayer === null): ?>
+    <?php elseif ($players === []): ?>
+        <header class="stats-viewer-main-heading">
+            <h2><?= e(t('stats.title')) ?> - <?= e(t('stats.international')) ?></h2>
+        </header>
         <p class="muted"><?= e(t('stats.no_player')) ?></p>
     <?php else: ?>
         <?php
         $selectedCountryCode = normalize_country_code((string) ($selectedPlayer['country_code'] ?? ''));
         $selectedFlag = country_flag_html($selectedCountryCode, true);
         $selectedHardestLabel = t('common.none');
-        if ($selectedPlayer['hardest_demon'] !== null) {
+        if (($selectedPlayer['hardest_demon'] ?? null) !== null) {
             $selectedHardestLabel = $selectedPlayer['hardest_position'] !== null
                 ? ('#' . (int) $selectedPlayer['hardest_position'] . ' ' . (string) $selectedPlayer['hardest_demon'])
                 : (string) $selectedPlayer['hardest_demon'];
         }
         ?>
-        <div class="stats-viewer-grid">
-            <aside class="stats-viewer-sidebar">
+        <header class="stats-viewer-main-heading">
+            <h2>
+                <span><?= e(t('stats.title')) ?> -</span>
                 <label class="stats-viewer-country" for="stats-country-filter">
-                    <span><?= e(t('stats.international')) ?></span>
+                    <span class="sr-only"><?= e(t('stats.international')) ?></span>
                     <select id="stats-country-filter">
-                        <option value="" <?= $requestedCountry === '' ? 'selected' : '' ?>><?= e(t('stats.world')) ?></option>
+                        <option value="" <?= $requestedCountry === '' ? 'selected' : '' ?>><?= e(t('stats.international')) ?></option>
                         <?php foreach ($countriesWithPlayers as $countryCode => $countryName): ?>
-                            <option value="<?= e($countryCode) ?>" <?= $requestedCountry === $countryCode ? 'selected' : '' ?>><?= e($countryCode . ' - ' . $countryName) ?></option>
+                            <option value="<?= e($countryCode) ?>" <?= $requestedCountry === $countryCode ? 'selected' : '' ?>><?= e($countryName) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </label>
-
+            </h2>
+        </header>
+        <div class="stats-viewer-grid">
+            <aside class="stats-viewer-sidebar">
                 <label class="stats-viewer-search" for="stats-player-search">
                     <i class="fa fa-search" aria-hidden="true"></i>
                     <input id="stats-player-search" type="text" placeholder="<?= e(t('stats.search_placeholder')) ?>" autocomplete="off">
@@ -1149,6 +1187,8 @@ render_header(
             </aside>
 
             <section class="stats-viewer-detail" id="stats-viewer-detail">
+                <p class="stats-viewer-welcome" id="stats-viewer-welcome" <?= $hasSelectedPlayer ? 'hidden' : '' ?>><?= e(t('stats.viewer_welcome')) ?></p>
+                <div id="stats-viewer-selected-content" <?= $hasSelectedPlayer ? '' : 'hidden' ?>>
                 <div class="stats-viewer-player-head">
                     <h2 class="stats-viewer-player-title">
                         <span id="stats-player-flag"><?= $selectedFlag ?></span>
@@ -1210,6 +1250,7 @@ render_header(
                         <p id="stats-progress"><?= render_stats_demon_links((array) $selectedPlayer['progress_on'], true) ?></p>
                     </article>
                 </div>
+                </div>
             </section>
         </div>
 
@@ -1220,6 +1261,8 @@ render_header(
                 'none' => t('common.none'),
                 'breakdown' => t('stats.breakdown'),
                 'contrib' => t('stats.contrib_counts'),
+                'players' => t('stats.players'),
+                'international' => t('stats.international'),
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
             const statsTr = (template, replace = {}) => {
                 let text = String(template || '');
@@ -1239,6 +1282,8 @@ render_header(
             const prevButton = document.getElementById('stats-viewer-prev');
             const nextButton = document.getElementById('stats-viewer-next');
             const detailEl = document.getElementById('stats-viewer-detail');
+            const welcomeEl = document.getElementById('stats-viewer-welcome');
+            const selectedContentEl = document.getElementById('stats-viewer-selected-content');
 
             const flagEl = document.getElementById('stats-player-flag');
             const nameEl = document.getElementById('stats-player-name');
@@ -1268,6 +1313,7 @@ render_header(
 
             let currentIndex = <?= (int) $selectedIndex ?>;
             let visibleIndexes = data.map((_, index) => index);
+            let demonSortMode = 'alphabetical';
 
             const renderDemonList = (target, demons, useLabel = false) => {
                 if (!(target instanceof HTMLElement)) {
@@ -1280,12 +1326,30 @@ render_header(
                     return;
                 }
 
-                demons.forEach((demon, index) => {
+                const orderedDemons = demons
+                    .filter((demon) => String(demon?.name || '').trim() !== '')
+                    .slice();
+                if (!useLabel) {
+                    orderedDemons.sort((first, second) => {
+                        if (demonSortMode === 'position') {
+                            const firstPosition = first?.position !== null && Number.isFinite(Number(first?.position))
+                                ? Number(first.position)
+                                : Number.POSITIVE_INFINITY;
+                            const secondPosition = second?.position !== null && Number.isFinite(Number(second?.position))
+                                ? Number(second.position)
+                                : Number.POSITIVE_INFINITY;
+                            return firstPosition - secondPosition;
+                        }
+                        return String(first?.name || '').localeCompare(String(second?.name || ''), undefined, {
+                            numeric: true,
+                            sensitivity: 'base',
+                        });
+                    });
+                }
+
+                orderedDemons.forEach((demon, index) => {
                     const position = Number.isFinite(Number(demon?.position)) ? Number(demon.position) : null;
                     const demonName = String(demon?.name || '').trim();
-                    if (demonName === '') {
-                        return;
-                    }
 
                     let label = demonName;
                     if (useLabel) {
@@ -1297,15 +1361,20 @@ render_header(
                     const url = typeof demon?.url === 'string' ? demon.url : '';
                     if (url !== '') {
                         const link = document.createElement('a');
-                        link.className = `link stats-demon-link${demon?.is_ratedplus_only ? ' ratedplus-only-link' : ''}`;
+                        link.className = `link stats-demon-link${demon?.is_main ? ' stats-demon-link-main' : ''}${demon?.is_ratedplus_only ? ' ratedplus-only-link' : ''}`;
                         link.href = url;
                         link.textContent = label;
                         target.appendChild(link);
+                    } else if (demon?.is_main) {
+                        const span = document.createElement('span');
+                        span.className = 'stats-demon-link-main';
+                        span.textContent = label;
+                        target.appendChild(span);
                     } else {
                         target.appendChild(document.createTextNode(label));
                     }
 
-                    if (index < demons.length - 1) {
+                    if (index < orderedDemons.length - 1) {
                         target.appendChild(document.createTextNode(' - '));
                     }
                 });
@@ -1422,6 +1491,8 @@ render_header(
                 currentIndex = index;
                 const player = data[currentIndex];
                 setActiveItem(player.key);
+                if (welcomeEl instanceof HTMLElement) welcomeEl.hidden = true;
+                if (selectedContentEl instanceof HTMLElement) selectedContentEl.hidden = false;
 
                 renderFlag(player.flag_url || '');
                 if (nameEl instanceof HTMLElement) {
@@ -1496,18 +1567,19 @@ render_header(
                 });
 
                 const canNavigate = visibleIndexes.length > 0;
+                const selectionIsVisible = currentIndex >= 0 && visibleIndexes.includes(currentIndex);
                 if (prevButton instanceof HTMLButtonElement) {
-                    prevButton.disabled = !canNavigate;
+                    prevButton.disabled = !canNavigate || !selectionIsVisible || visibleIndexes.length < 2;
                 }
                 if (nextButton instanceof HTMLButtonElement) {
-                    nextButton.disabled = !canNavigate;
+                    nextButton.disabled = !canNavigate || !selectionIsVisible || visibleIndexes.length < 2;
                 }
 
                 if (!canNavigate) {
                     return;
                 }
 
-                if (!visibleIndexes.includes(currentIndex)) {
+                if (currentIndex >= 0 && !visibleIndexes.includes(currentIndex)) {
                     renderPlayer(visibleIndexes[0]);
                 }
             };
@@ -1566,11 +1638,54 @@ render_header(
                 nextButton.addEventListener('click', () => moveSelection(1));
             }
 
+            document.addEventListener('change', (event) => {
+                if (event.target?.id !== 'stats-demon-sort') return;
+                demonSortMode = event.target.value === 'position' ? 'position' : 'alphabetical';
+                if (currentIndex >= 0 && visibleIndexes.includes(currentIndex)) {
+                    renderPlayer(currentIndex);
+                }
+            });
+
             syncVisibleList();
-            renderPlayer(currentIndex);
+            if (currentIndex >= 0 && visibleIndexes.includes(currentIndex)) {
+                renderPlayer(currentIndex);
+            }
         })();
         </script>
     <?php endif; ?>
+        </div>
+
+        <aside class="stats-viewer-settings" aria-label="<?= e(t('stats.viewer_settings')) ?>">
+            <?php if ($view === 'players'): ?>
+            <section class="stats-viewer-setting">
+                <h2><?= e(t('stats.demon_sorting')) ?></h2>
+                <p><?= e(t('stats.demon_sorting_info')) ?></p>
+                <label class="sr-only" for="stats-demon-sort"><?= e(t('stats.demon_sorting')) ?></label>
+                <select id="stats-demon-sort">
+                    <option value="alphabetical" selected><?= e(t('stats.sort_alphabetical')) ?></option>
+                    <option value="position"><?= e(t('stats.sort_position')) ?></option>
+                </select>
+            </section>
+            <?php endif; ?>
+
+            <section class="stats-viewer-setting">
+                <h2><?= e(t('stats.continent')) ?></h2>
+                <p><?= e(t('stats.continent_info')) ?></p>
+                <label class="sr-only" for="stats-continent-filter"><?= e(t('stats.continent')) ?></label>
+                <select id="stats-continent-filter">
+                    <option value="" selected><?= e(t('stats.all_continents')) ?></option>
+                    <option value="asia"><?= e(t('stats.continent_asia')) ?></option>
+                    <option value="europe"><?= e(t('stats.continent_europe')) ?></option>
+                    <option value="australia"><?= e(t('stats.continent_australia')) ?></option>
+                    <option value="africa"><?= e(t('stats.continent_africa')) ?></option>
+                    <option value="north-america"><?= e(t('stats.continent_north_america')) ?></option>
+                    <option value="central-america"><?= e(t('stats.continent_central_america')) ?></option>
+                    <option value="south-america"><?= e(t('stats.continent_south_america')) ?></option>
+                </select>
+            </section>
+
+        </aside>
+    </div>
 </section>
 <?php render_footer(); ?>
 

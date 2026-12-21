@@ -7,15 +7,36 @@ function email_smtp_setting(string $key, mixed $default = null): mixed
 }
 function email_smtp_config(): array
 {
+    $driver = strtolower(trim((string) email_smtp_setting('driver', 'smtp')));
+    if (!in_array($driver, ['smtp', 'mail'], true)) {
+        $driver = 'smtp';
+    }
+
+    $port = max(1, min(65535, (int) email_smtp_setting('smtp_port', 587)));
     $encryption = strtolower(trim((string) email_smtp_setting('smtp_encryption', 'tls')));
     if (!in_array($encryption, ['tls', 'ssl', 'none'], true)) {
         $encryption = 'tls';
     }
 
+    if ($port === 465 && $encryption === 'tls') {
+        $encryption = 'ssl';
+    } elseif ($port === 587 && $encryption === 'ssl') {
+        $encryption = 'tls';
+    }
+
+    $host = trim((string) email_smtp_setting('smtp_host', ''));
+    $verifyPeerSetting = email_smtp_setting('smtp_verify_peer', null);
+    $isLoopbackHost = in_array(strtolower($host), ['localhost', '127.0.0.1', '::1'], true);
+    $verifyPeer = $verifyPeerSetting === null
+        ? !$isLoopbackHost
+        : filter_var($verifyPeerSetting, FILTER_VALIDATE_BOOLEAN);
+
     return [
-        'host' => trim((string) email_smtp_setting('smtp_host', '')),
-        'port' => max(1, min(65535, (int) email_smtp_setting('smtp_port', 587))),
+        'driver' => $driver,
+        'host' => $host,
+        'port' => $port,
         'encryption' => $encryption,
+        'verify_peer' => $verifyPeer,
         'username' => trim((string) email_smtp_setting('smtp_username', '')),
         'password' => (string) email_smtp_setting('smtp_password', ''),
         'from_address' => trim((string) email_smtp_setting('from_address', '')),
@@ -30,12 +51,16 @@ function email_features_enabled(): bool
         return $cached;
     }
 
-    if (email_smtp_setting('enabled', false) !== true) {
+    $enabledSetting = email_smtp_setting('enabled', false);
+    $isEnabled = is_bool($enabledSetting)
+        ? $enabledSetting
+        : in_array(strtolower(trim((string) $enabledSetting)), ['1', 'true', 'yes', 'on'], true);
+    if (!$isEnabled) {
         return $cached = false;
     }
 
     $config = email_smtp_config();
-    if ($config['host'] === '' || $config['from_address'] === '') {
+    if ($config['from_address'] === '' || ($config['driver'] === 'smtp' && $config['host'] === '')) {
         error_log('mailer: email.enabled is true but smtp_host / from_address is missing in config.php');
 
         return $cached = false;
@@ -161,28 +186,100 @@ function email_build_message(array $config, string $to, string $subject, string 
     return implode("\r\n", $headers) . "\r\n\r\n" . implode("\r\n", $parts);
 }
 
-function email_smtp_read_reply($stream): int
+function email_last_error(): ?string
+{
+    $error = $GLOBALS['app_mailer_last_error'] ?? null;
+
+    return is_string($error) && $error !== '' ? $error : null;
+}
+
+function email_smtp_read_reply_details($stream): array
 {
     $code = 0;
+    $lines = [];
     while (($line = fgets($stream, 1024)) !== false) {
         $code = (int) substr($line, 0, 3);
+        $lines[] = rtrim($line, "\r\n");
         if (strlen($line) < 4 || $line[3] !== '-') {
             break;
         }
     }
 
-    return $code;
+    return [
+        'code' => $code,
+        'text' => implode("\n", $lines),
+    ];
 }
 
-function email_smtp_command($stream, string $command, array $expectedCodes): int
+function email_smtp_read_reply($stream): int
 {
-    fwrite($stream, $command . "\r\n");
-    $code = email_smtp_read_reply($stream);
-    if (!in_array($code, $expectedCodes, true)) {
-        throw new RuntimeException('SMTP server replied ' . $code . ' after "' . strtok($command, ' ') . '".');
+    return email_smtp_read_reply_details($stream)['code'];
+}
+
+function email_smtp_command($stream, string $command, array $expectedCodes): array
+{
+    if (@fwrite($stream, $command . "\r\n") === false) {
+        throw new RuntimeException('SMTP write failed on "' . strtok($command, ' ') . '".');
     }
 
-    return $code;
+    $reply = email_smtp_read_reply_details($stream);
+    if (!in_array($reply['code'], $expectedCodes, true)) {
+        $summary = $reply['text'] !== '' ? $reply['text'] : (string) $reply['code'];
+        throw new RuntimeException('SMTP server replied (' . $summary . ') after "' . strtok($command, ' ') . '".');
+    }
+
+    return $reply;
+}
+
+function email_smtp_tls_crypto_method(): int
+{
+    $method = STREAM_CRYPTO_METHOD_TLS_CLIENT;
+    if (defined('STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT')) {
+        $method |= STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT;
+    }
+    if (defined('STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT')) {
+        $method |= STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT;
+    }
+
+    return $method;
+}
+
+function email_smtp_helo_domain(array $config): string
+{
+    $fromDomain = trim((string) (parse_url('http://' . ($config['from_address'] ?? ''), PHP_URL_HOST) ?: ''));
+    if ($fromDomain !== '' && preg_match('/^[a-z0-9.-]+$/i', $fromDomain) === 1) {
+        return $fromDomain;
+    }
+
+    $host = trim((string) (gethostname() ?: 'localhost'));
+
+    return preg_match('/^[a-z0-9.-]+$/i', $host) === 1 ? $host : 'localhost';
+}
+
+function email_smtp_authenticate($stream, string $ehloText, string $username, string $password): void
+{
+    $supportsPlain = preg_match('/\bAUTH\b[^\r\n]*\bPLAIN\b/i', $ehloText) === 1;
+    $supportsLogin = preg_match('/\bAUTH\b[^\r\n]*\bLOGIN\b/i', $ehloText) === 1;
+    $sendPlainAuth = static function () use ($stream, $username, $password): void {
+        $plainToken = base64_encode("\0" . $username . "\0" . $password);
+        email_smtp_command($stream, 'AUTH PLAIN ' . $plainToken, [235]);
+    };
+
+    if ($supportsPlain && !$supportsLogin) {
+        $sendPlainAuth();
+        return;
+    }
+
+    try {
+        email_smtp_command($stream, 'AUTH LOGIN', [334]);
+        email_smtp_command($stream, base64_encode($username), [334]);
+        email_smtp_command($stream, base64_encode($password), [235]);
+    } catch (RuntimeException $exception) {
+        if (!$supportsPlain) {
+            throw $exception;
+        }
+        $sendPlainAuth();
+    }
 }
 
 function email_smtp_send(array $config, string $to, string $subject, string $text, string $html): void
@@ -190,7 +287,18 @@ function email_smtp_send(array $config, string $to, string $subject, string $tex
     $remote = ($config['encryption'] === 'ssl' ? 'ssl://' : 'tcp://')
         . $config['host'] . ':' . $config['port'];
 
-    $stream = @stream_socket_client($remote, $errno, $errstr, 15, STREAM_CLIENT_CONNECT);
+    $verifyPeer = (bool) ($config['verify_peer'] ?? true);
+    $context = stream_context_create([
+        'ssl' => [
+            'verify_peer' => $verifyPeer,
+            'verify_peer_name' => $verifyPeer,
+            'allow_self_signed' => !$verifyPeer,
+            'SNI_enabled' => true,
+            'peer_name' => $config['host'],
+        ],
+    ]);
+
+    $stream = @stream_socket_client($remote, $errno, $errstr, 15, STREAM_CLIENT_CONNECT, $context);
     if ($stream === false) {
         throw new RuntimeException('SMTP connection failed: ' . ($errstr !== '' ? $errstr : 'error ' . $errno));
     }
@@ -198,24 +306,24 @@ function email_smtp_send(array $config, string $to, string $subject, string $tex
     stream_set_timeout($stream, 20);
 
     try {
-        if (email_smtp_read_reply($stream) !== 220) {
-            throw new RuntimeException('SMTP server did not send a greeting.');
+        $greeting = email_smtp_read_reply_details($stream);
+        if ($greeting['code'] !== 220) {
+            throw new RuntimeException('SMTP server did not send a 220 greeting (' . ($greeting['text'] !== '' ? $greeting['text'] : (string) $greeting['code']) . ').');
         }
 
-        email_smtp_command($stream, 'EHLO ' . (gethostname() ?: 'localhost'), [250]);
+        $heloDomain = email_smtp_helo_domain($config);
+        $ehloReply = email_smtp_command($stream, 'EHLO ' . $heloDomain, [250]);
 
         if ($config['encryption'] === 'tls') {
             email_smtp_command($stream, 'STARTTLS', [220]);
-            if (@stream_socket_enable_crypto($stream, true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
-                throw new RuntimeException('SMTP STARTTLS negotiation failed.');
+            if (@stream_socket_enable_crypto($stream, true, email_smtp_tls_crypto_method()) !== true) {
+                throw new RuntimeException('SMTP STARTTLS negotiation failed (try smtp_encryption = "ssl" on port 465, or set smtp_verify_peer = false if the host uses a shared/self-signed certificate).');
             }
-            email_smtp_command($stream, 'EHLO ' . (gethostname() ?: 'localhost'), [250]);
+            $ehloReply = email_smtp_command($stream, 'EHLO ' . $heloDomain, [250]);
         }
 
         if ($config['username'] !== '') {
-            email_smtp_command($stream, 'AUTH LOGIN', [334]);
-            email_smtp_command($stream, base64_encode($config['username']), [334]);
-            email_smtp_command($stream, base64_encode($config['password']), [235]);
+            email_smtp_authenticate($stream, $ehloReply['text'], $config['username'], $config['password']);
         }
 
         email_smtp_command($stream, 'MAIL FROM:<' . $config['from_address'] . '>', [250]);
@@ -228,32 +336,69 @@ function email_smtp_send(array $config, string $to, string $subject, string $tex
         }
 
         email_smtp_command($stream, '.', [250]);
-        email_smtp_command($stream, 'QUIT', [221, 250]);
+        @fwrite($stream, "QUIT\r\n");
     } finally {
         fclose($stream);
     }
 }
 
+function email_php_mail_send(array $config, string $to, string $subject, string $text, string $html): void
+{
+    $boundary = '=_dl_' . bin2hex(random_bytes(12));
+    $headers = implode("\r\n", [
+        'From: ' . email_format_address($config['from_address'], $config['from_name']),
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/alternative; boundary="' . $boundary . '"',
+    ]);
+    $body = implode("\r\n", [
+        '--' . $boundary,
+        'Content-Type: text/plain; charset=UTF-8',
+        'Content-Transfer-Encoding: base64',
+        '',
+        chunk_split(base64_encode($text)),
+        '--' . $boundary,
+        'Content-Type: text/html; charset=UTF-8',
+        'Content-Transfer-Encoding: base64',
+        '',
+        chunk_split(base64_encode($html)),
+        '--' . $boundary . '--',
+        '',
+    ]);
+
+    if (!@mail($to, email_encode_header_value($subject), $body, $headers)) {
+        throw new RuntimeException('PHP mail() failed to hand off message to the local mail server.');
+    }
+}
+
 function send_app_email(string $to, string $subject, string $text, string $html): bool
 {
+    $GLOBALS['app_mailer_last_error'] = null;
     $to = trim($to);
     if (filter_var($to, FILTER_VALIDATE_EMAIL) === false) {
-        error_log('mailer: refused to send to an invalid address.');
+        $GLOBALS['app_mailer_last_error'] = 'Refused to send to an invalid address.';
+        error_log('mailer: ' . $GLOBALS['app_mailer_last_error']);
 
         return false;
     }
 
     if (!email_features_enabled()) {
-        error_log('mailer: attempted to send while the feature is disabled or misconfigured.');
+        $GLOBALS['app_mailer_last_error'] = 'Email feature is disabled or misconfigured.';
+        error_log('mailer: ' . $GLOBALS['app_mailer_last_error']);
 
         return false;
     }
 
+    $config = email_smtp_config();
     try {
-        email_smtp_send(email_smtp_config(), $to, $subject, $text, $html);
+        if ($config['driver'] === 'mail') {
+            email_php_mail_send($config, $to, $subject, $text, $html);
+        } else {
+            email_smtp_send($config, $to, $subject, $text, $html);
+        }
 
         return true;
     } catch (Throwable $exception) {
+        $GLOBALS['app_mailer_last_error'] = $exception->getMessage();
         error_log('mailer: ' . $exception->getMessage());
 
         return false;

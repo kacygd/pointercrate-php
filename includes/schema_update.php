@@ -269,6 +269,9 @@ function schema_needs_update(PDO $pdo): bool
     if (!schema_table_exists($pdo, 'user_badges')) {
         return true;
     }
+    if (!schema_table_exists($pdo, 'admin_change_log')) {
+        return true;
+    }
     if (!schema_table_exists($pdo, 'demon_tags')) {
         return true;
     }
@@ -489,6 +492,26 @@ function run_schema_update(PDO $pdo): array
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         );
         $logs[] = '[OK] Added ip_bans table';
+    }
+
+    if (!schema_table_exists($pdo, 'admin_change_log')) {
+        $pdo->exec(
+            "CREATE TABLE admin_change_log (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                actor_user_id INT UNSIGNED NULL,
+                entity_type VARCHAR(32) NOT NULL,
+                entity_id BIGINT UNSIGNED NOT NULL,
+                action VARCHAR(32) NOT NULL,
+                before_data LONGTEXT NULL,
+                after_data LONGTEXT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_admin_change_entity (entity_type, entity_id, created_at),
+                KEY idx_admin_change_actor (actor_user_id, created_at),
+                CONSTRAINT fk_admin_change_actor FOREIGN KEY (actor_user_id)
+                    REFERENCES users (id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $logs[] = '[OK] Added admin_change_log table';
     }
 
     if (!schema_users_role_enum_ready($pdo)) {
