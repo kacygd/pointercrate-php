@@ -378,6 +378,7 @@ if (!$isInstalled && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 'smtp_host' => $values['smtp_host'],
                 'smtp_port' => (int) $values['smtp_port'] > 0 ? (int) $values['smtp_port'] : 587,
                 'smtp_encryption' => $values['smtp_encryption'],
+                'smtp_verify_peer' => false,
                 'smtp_username' => $values['smtp_username'],
                 'smtp_password' => $values['smtp_password'],
                 'from_address' => $values['email_from_address'],

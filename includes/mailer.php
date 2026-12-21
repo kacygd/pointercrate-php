@@ -25,11 +25,8 @@ function email_smtp_config(): array
     }
 
     $host = trim((string) email_smtp_setting('smtp_host', ''));
-    $verifyPeerSetting = email_smtp_setting('smtp_verify_peer', null);
-    $isLoopbackHost = in_array(strtolower($host), ['localhost', '127.0.0.1', '::1'], true);
-    $verifyPeer = $verifyPeerSetting === null
-        ? !$isLoopbackHost
-        : filter_var($verifyPeerSetting, FILTER_VALIDATE_BOOLEAN);
+    $verifyPeerSetting = email_smtp_setting('smtp_verify_peer', false);
+    $verifyPeer = filter_var($verifyPeerSetting, FILTER_VALIDATE_BOOLEAN);
 
     return [
         'driver' => $driver,
@@ -233,7 +230,7 @@ function email_smtp_command($stream, string $command, array $expectedCodes): arr
 
 function email_smtp_tls_crypto_method(): int
 {
-    $method = STREAM_CRYPTO_METHOD_TLS_CLIENT;
+    $method = 0;
     if (defined('STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT')) {
         $method |= STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT;
     }
@@ -241,7 +238,7 @@ function email_smtp_tls_crypto_method(): int
         $method |= STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT;
     }
 
-    return $method;
+    return $method !== 0 ? $method : STREAM_CRYPTO_METHOD_TLS_CLIENT;
 }
 
 function email_smtp_helo_domain(array $config): string
@@ -316,8 +313,22 @@ function email_smtp_send(array $config, string $to, string $subject, string $tex
 
         if ($config['encryption'] === 'tls') {
             email_smtp_command($stream, 'STARTTLS', [220]);
-            if (@stream_socket_enable_crypto($stream, true, email_smtp_tls_crypto_method()) !== true) {
-                throw new RuntimeException('SMTP STARTTLS negotiation failed (try smtp_encryption = "ssl" on port 465, or set smtp_verify_peer = false if the host uses a shared/self-signed certificate).');
+            $tlsWarning = '';
+            set_error_handler(static function (int $severity, string $message) use (&$tlsWarning): bool {
+                $tlsWarning = $message;
+                return true;
+            });
+            try {
+                $tlsEnabled = stream_socket_enable_crypto($stream, true, email_smtp_tls_crypto_method());
+            } finally {
+                restore_error_handler();
+            }
+            if ($tlsEnabled !== true) {
+                $tlsDetail = trim($tlsWarning);
+                if (strlen($tlsDetail) > 500) {
+                    $tlsDetail = substr($tlsDetail, 0, 500);
+                }
+                throw new RuntimeException('SMTP STARTTLS negotiation failed' . ($tlsDetail !== '' ? ': ' . $tlsDetail : '.'));
             }
             $ehloReply = email_smtp_command($stream, 'EHLO ' . $heloDomain, [250]);
         }
